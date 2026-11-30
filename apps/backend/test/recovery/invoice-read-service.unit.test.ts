@@ -76,6 +76,7 @@ const FLAGS_OFF = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 interface World {

@@ -212,6 +212,8 @@ describe("POST /api/v1/api-tokens issuance rate limit (CR-332)", () => {
         organizationId: ORG,
         groupId: null,
         scopes: ["invoices:read"],
+        unusableScopes: [],
+        limitedByPermissions: false,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + DAY_MS).toISOString(),
         revokedAt: null,
@@ -273,5 +275,42 @@ describe("POST /api/v1/api-tokens issuance rate limit (CR-332)", () => {
       .send(valid());
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe("GET /api/v1/api-tokens exposes the permission status (MLOPS-08 CR-009)", () => {
+  it("returns unusableScopes and limitedByPermissions of a write-only token", async () => {
+    const listTokens = vi.fn<ApiTokenService["listTokens"]>(async () => ({
+      items: [
+        {
+          id: TOKEN_ID,
+          name: "notebook",
+          organizationId: ORG,
+          groupId: null,
+          scopes: ["mlflow:write"],
+          unusableScopes: ["mlflow:write"],
+          limitedByPermissions: true,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + DAY_MS).toISOString(),
+          revokedAt: null,
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+    }));
+    const response = await request(
+      createApp({ isReady: async () => true }, fakeAuth(false), {
+        apiTokens: { listTokens } as unknown as ApiTokenService,
+      }),
+    )
+      .get(`/api/v1/api-tokens?organizationId=${ORG}`)
+      .set("Cookie", COOKIE);
+
+    expect(response.status).toBe(200);
+    expect(response.body.items[0]).toMatchObject({
+      unusableScopes: ["mlflow:write"],
+      limitedByPermissions: true,
+    });
   });
 });

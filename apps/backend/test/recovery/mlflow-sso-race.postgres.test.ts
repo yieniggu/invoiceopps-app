@@ -36,6 +36,13 @@ const scenario = async () => {
     where: { id: s.org.id },
     data: { mlEnabled: true },
   });
+  // MLOPS-08: the member reads models through the organization flag.
+  await prisma.organizationMembership.update({
+    where: {
+      userId_organizationId: { userId: s.member.id, organizationId: s.org.id },
+    },
+    data: { readModels: true },
+  });
   return s;
 };
 

@@ -501,13 +501,37 @@ Apagada por defecto: cada organización tiene el flag `mlEnabled` (columna `Orga
 `false` al migrar) que un ADMIN de la organización cambia con `PATCH /api/v1/organizations/{id}`
 (`{mlEnabled: true}`); el perfil lo expone en `memberships[].organization.mlEnabled`. Con el flag
 apagado la sección no se muestra y los endpoints responden `404` (igual que a un no miembro); el
-resto de la app no cambia. El permiso nuevo `deployModels` (el «models:deploy» del ticket) es un
-quinto flag independiente en las membresías de organización y de grupo, administrado como los demás
-(`PUT .../permissions`); ningún rol lo concede. **Omitir `deployModels` en un `PUT .../permissions` (individual
+resto de la app no cambia. El acceso a Modelos y a MLflow se rige por dos permisos administrados como los demás flags
+(`PUT .../permissions`, individual o masivo, de organización o de grupo); ningún rol los concede,
+ni siquiera ADMIN o administrador de plataforma, y **ser miembro ya no basta**:
+
+- `readModels` («Ver modelos», MLOPS-08): ver modelos, experimentos y deployments.
+- `deployModels` («Escribir y desplegar modelos», el «models:deploy» del ticket MLOPS-05): escribir
+  en MLflow (`mlflow:write`) y desplegar. **Escribir implica ver**: la lectura efectiva es
+  `readModels || deployModels`, se calcula al resolver y no se guarda.
+
+El permiso efectivo es el de la organización **o** el del grupo (cascada, como los flags de facturas):
+un permiso de la organización aplica a todos sus grupos aunque el usuario no sea miembro de ellos. Sin
+lectura efectiva, los endpoints de Modelos responden `403`, no se emiten tokens `mlflow:*` y el
+contexto no aparece en MLflow. **Omitir `readModels` o `deployModels` en un `PUT .../permissions` (individual
 o masivo, de organización o de grupo) deja el valor guardado sin cambios**, no lo pone en `false`: un cliente
 anterior al flag no revoca el permiso sin querer (OpenAPI lo documenta en `InvoicePermissionsUpdate`). Al
-**crear** una membresía sin `permissions.deployModels` sí vale `false`. La auditoría del cambio guarda el valor
+**crear** una membresía sin esos campos valen `false`. La auditoría del cambio guarda el valor
 efectivo resultante.
+
+Migración `20261130000000_models_read_permission`: agrega `readModels` (por defecto `false`) a las
+membresías de organización y de grupo y a la auditoría. Un backfill de una sola vez da `readModels=true`
+a los miembros de grupo de organizaciones con `mlEnabled`, para conservar el acceso que tenían; las
+membresías de organización quedan en `false`.
+
+**Orden de despliegue: primero la app, después el gateway.** Un gateway nuevo sobre la app antigua
+responde 403 a toda escritura de sesión (no recibe `canWrite`); una app nueva sobre el gateway antiguo
+deja que los contextos de solo lectura sigan escribiendo desde el navegador hasta actualizar el gateway.
+
+**Rollback:** volver a la versión anterior de la app reabre el acceso (la versión antigua ignora las
+columnas nuevas y los miembros vuelven a entrar). Las columnas se quitan a mano, si se necesita:
+`ALTER TABLE "OrganizationMembership" DROP COLUMN "readModels"` y lo mismo en `"GroupMembership"` y
+`"PlatformAdministrativeAuditEvent"` (3 tablas).
 
 Equivalencias con los tickets: `deployModels` es el permiso `models:deploy` del ticket MLOPS-05; y `FAILED` es el
 estado con el que la app guarda un deployment **rechazado** (`rejected`) por el gate oficial de la Model API (o

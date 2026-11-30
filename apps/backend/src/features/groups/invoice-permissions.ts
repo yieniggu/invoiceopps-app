@@ -1,31 +1,44 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 
-// Authorization rules derived from five independent flags (four invoice flags
-// plus `deployModels`, MLOPS-05) stored per user on the organization membership and on the group membership. The role
-// of a member (ADMIN included) and the platform administrator status never
-// grant any of them, and no flag implies another one: delete-own and
-// delete-others are evaluated against the creator of each invoice. The only
-// exception is the read-only administrator access of the invoice read service
-// (CR-009), which never goes through these flags.
+// Authorization rules derived from six flags (four invoice flags plus the two
+// models flags, `deployModels` and `readModels`) stored per user on the
+// organization membership and on the group membership. The role of a member
+// (ADMIN included) and the platform administrator status never grant any of
+// them, and no invoice flag implies another one: delete-own and delete-others
+// are evaluated against the creator of each invoice. The only exception for
+// the models flags (MLOPS-08) is that WRITE implies READ in the *effective*
+// result: `deployModels` is the write flag and the effective `readModels` is
+// `readModels || deployModels`, computed here and never stored. The only
+// exception for invoices is the read-only administrator access of the invoice
+// read service (CR-009), which never goes through these flags.
 
 export interface InvoicePermissions {
   readInvoices: boolean;
   createInvoices: boolean;
   deleteOwnInvoices: boolean;
   deleteOthersInvoices: boolean;
-  /** May deploy registered models and toggle inference in the scope. */
+  /**
+   * WRITE access to models (MLOPS-05/08): may deploy registered models, toggle
+   * inference and log experiments and models to MLflow in the scope.
+   */
   deployModels: boolean;
+  /**
+   * READ access to models (MLOPS-08). Stored as granted; in an effective
+   * result it is also true whenever `deployModels` is (write implies read).
+   */
+  readModels: boolean;
 }
 
 /**
  * Body of a permissions replacement (PUT): the four invoice flags are always
- * given; `deployModels` may be omitted and then keeps its stored value.
+ * given; each models flag may be omitted and then keeps its stored value.
  */
 export type InvoicePermissionsUpdate = Omit<
   InvoicePermissions,
-  "deployModels"
+  "deployModels" | "readModels"
 > & {
   deployModels?: boolean;
+  readModels?: boolean;
 };
 
 export const NO_INVOICE_PERMISSIONS: Readonly<InvoicePermissions> =
@@ -35,6 +48,7 @@ export const NO_INVOICE_PERMISSIONS: Readonly<InvoicePermissions> =
     deleteOwnInvoices: false,
     deleteOthersInvoices: false,
     deployModels: false,
+    readModels: false,
   });
 
 export type InvoiceScope = "organization" | "group";
@@ -48,10 +62,12 @@ export interface EffectivePermissionsInput {
 }
 
 /**
- * Group scope is the organization flags OR the group flags (the latter only
- * with a group membership); organization scope uses the organization flags
- * only. A disabled organization, a pending onboarding or a missing
- * organization membership grants nothing.
+ * Group scope is the organization flags OR the group flags (the group flags
+ * only count with a group membership, but the organization flags always apply
+ * to every group of the organization); organization scope uses the
+ * organization flags only. The effective `readModels` also covers
+ * `deployModels` (write implies read). A disabled organization, a pending
+ * onboarding or a missing organization membership grants nothing.
  */
 export function resolveEffectivePermissions(
   input: EffectivePermissionsInput,
@@ -66,10 +82,10 @@ export function resolveEffectivePermissions(
   }
   const organization = organizationMembership.permissions;
   if (input.scope === "organization" || !groupMembership) {
-    return pick(organization);
+    return withWriteImpliesRead(pick(organization));
   }
   const group = groupMembership.permissions;
-  return {
+  return withWriteImpliesRead({
     readInvoices: organization.readInvoices || group.readInvoices,
     createInvoices: organization.createInvoices || group.createInvoices,
     deleteOwnInvoices:
@@ -77,7 +93,13 @@ export function resolveEffectivePermissions(
     deleteOthersInvoices:
       organization.deleteOthersInvoices || group.deleteOthersInvoices,
     deployModels: organization.deployModels || group.deployModels,
-  };
+    readModels: organization.readModels || group.readModels,
+  });
+}
+
+/** Effective models read: granted explicitly or implied by write. */
+function withWriteImpliesRead(flags: InvoicePermissions): InvoicePermissions {
+  return { ...flags, readModels: flags.readModels || flags.deployModels };
 }
 
 function pick(flags: InvoicePermissions): InvoicePermissions {
@@ -87,6 +109,7 @@ function pick(flags: InvoicePermissions): InvoicePermissions {
     deleteOwnInvoices: flags.deleteOwnInvoices,
     deleteOthersInvoices: flags.deleteOthersInvoices,
     deployModels: flags.deployModels,
+    readModels: flags.readModels,
   };
 }
 
@@ -107,9 +130,10 @@ export const PERMISSION_SELECT = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: true,
   deployModels: true,
+  readModels: true,
 } as const;
 
-/** Extracts the five flags from any row that carries them. */
+/** Extracts the six flags from any row that carries them. */
 export function permissionsOf(row: InvoicePermissions): InvoicePermissions {
   return pick(row);
 }

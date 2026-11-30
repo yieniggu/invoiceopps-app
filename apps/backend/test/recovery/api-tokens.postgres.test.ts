@@ -50,10 +50,13 @@ const METADATA_KEYS = [
   "expiresAt",
   "groupId",
   "id",
+  // MLOPS-08 CR-009: derived permission status, never secret material.
+  "limitedByPermissions",
   "name",
   "organizationId",
   "revokedAt",
   "scopes",
+  "unusableScopes",
 ];
 
 let platformCookie: string;

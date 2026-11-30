@@ -23,6 +23,7 @@ const NONE: InvoicePermissions = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 const only = (flags: Partial<InvoicePermissions>): InvoicePermissions => ({
   ...NONE,
@@ -78,6 +79,7 @@ describe("decideInvoiceDeletion: organization-scope invoices (AC-09)", () => {
       deleteOwnInvoices: true,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     });
     for (const own of [true, false]) {
       expect(decide({ org, scope: "organization", own })).toBe("allowed");
@@ -211,6 +213,7 @@ describe("decideInvoiceDeletion: group invoices without a group membership (AC-1
           readInvoices: true,
           deleteOthersInvoices: true,
           deployModels: false,
+          readModels: false,
         }),
         scope: "group",
         own: true,
@@ -242,6 +245,7 @@ describe("decideInvoiceDeletion: group invoices without a group membership (AC-1
           readInvoices: true,
           deleteOthersInvoices: true,
           deployModels: false,
+          readModels: false,
         }),
         scope: "group",
         own: false,
@@ -269,6 +273,7 @@ describe("decideInvoiceDeletion: exhaustive matrix against an independent oracle
                 deleteOwnInvoices: Boolean(n & 4),
                 deleteOthersInvoices: Boolean(n & 8),
                 deployModels: false,
+                readModels: false,
               });
               const org = flags(o);
               const group = member ? flags(g) : null;

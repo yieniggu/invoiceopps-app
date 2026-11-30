@@ -118,6 +118,7 @@ describe("RP0-22 profile memberships with permissions", () => {
     deleteOwnInvoices: false,
     deleteOthersInvoices: false,
     deployModels: false,
+    readModels: false,
   };
   const mk = (name: string, enabled = true) =>
     prisma.organization.create({
@@ -168,6 +169,7 @@ describe("RP0-22 profile memberships with permissions", () => {
       deleteOwnInvoices: true,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     });
     await join(hidden, { deleteOwnInvoices: true });
 
@@ -196,6 +198,7 @@ describe("RP0-22 profile memberships with permissions", () => {
               deleteOwnInvoices: true,
               deleteOthersInvoices: true,
               deployModels: false,
+              readModels: false,
             },
             effective: {
               readInvoices: true,
@@ -203,6 +206,7 @@ describe("RP0-22 profile memberships with permissions", () => {
               deleteOwnInvoices: true,
               deleteOthersInvoices: true,
               deployModels: false,
+              readModels: false,
             },
           },
           {

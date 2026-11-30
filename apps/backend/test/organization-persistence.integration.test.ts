@@ -390,6 +390,7 @@ const NO_FLAGS = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 describe("APP-04 PostgreSQL organization groups", () => {

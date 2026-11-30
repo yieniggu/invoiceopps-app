@@ -59,6 +59,7 @@ function toGroupMembershipDto(row: {
   deleteOwnInvoices: boolean;
   deleteOthersInvoices: boolean;
   deployModels: boolean;
+  readModels: boolean;
 }): GroupMembershipDto {
   return {
     userId: row.userId,
@@ -204,7 +205,7 @@ export function createGroupService(prisma: PrismaClient): GroupService {
               data: permissions,
               select: GROUP_MEMBERSHIP_SELECT,
             });
-            // Audited with the stored flags (an omitted deployModels shows its
+            // Audited with the stored flags (an omitted models flag shows its
             // unchanged value).
             await auditPermissionsChanged(
               transaction,

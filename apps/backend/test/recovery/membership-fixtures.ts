@@ -16,6 +16,7 @@ export const NO_FLAGS = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 export const ALL_FLAGS = {
   readInvoices: true,
@@ -23,6 +24,7 @@ export const ALL_FLAGS = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 
 export function randomRut() {

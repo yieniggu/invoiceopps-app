@@ -127,12 +127,22 @@ function use(next: ReturnType<typeof createApp>) {
   f = fixtures();
 }
 
-/** Org with ml on, an org ADMIN, a deployer, a plain member and an outsider. */
+/**
+ * Org with ml on, an org ADMIN (no flags), a deployer (organization write), a
+ * member who only READS models (organization readModels, MLOPS-08) and an
+ * outsider.
+ */
 async function team(options: { mlEnabled?: boolean } = {}) {
   const s = await f.scenario();
   await prisma.organization.update({
     where: { id: s.org.id },
     data: { mlEnabled: options.mlEnabled ?? true },
+  });
+  await prisma.organizationMembership.update({
+    where: {
+      userId_organizationId: { userId: s.member.id, organizationId: s.org.id },
+    },
+    data: { readModels: true },
   });
   const deployer = await f.makeUser("Dana Deployer");
   await f.join(deployer.id, s.org.id, "USER", { deployModels: true });
@@ -215,9 +225,14 @@ describe("MLOPS-05 org flag and authorization", () => {
     ).toBe(200);
   });
 
-  it("answers 403 without deployModels (list stays readable) and no role grants it", async () => {
+  it("answers 403 without deployModels (a reader's list stays readable) and no role grants it", async () => {
     const s = await team();
-    for (const cookie of [s.memberCookie, s.adminCookie]) {
+    // An ADMIN without flags cannot even read: no role grants any models flag.
+    expect(
+      (await f.call("get", `/deployments?${ctx(s.org.id)}`, s.adminCookie))
+        .status,
+    ).toBe(403);
+    for (const cookie of [s.memberCookie]) {
       const post = await f.call(
         "post",
         "/deployments",
@@ -324,7 +339,7 @@ describe("MLOPS-05 org flag and authorization", () => {
     expect(modelApi.calls).toEqual([]);
   });
 
-  it("answers 404 for a group of another organization and 403 for a non-member of the group", async () => {
+  it("answers 404 for a group of another organization and, in this one, 403 without any models flag", async () => {
     const s = await team();
     const other = await team();
     const foreignGroup = await f.makeGroup(other.org.id);
@@ -337,7 +352,43 @@ describe("MLOPS-05 org flag and authorization", () => {
         )
       ).status,
     ).toBe(404);
-    // The deployer belongs to the organization but not to the group.
+    // A member of the organization with no models flag at all.
+    const bare = await f.makeUser("Bea Bare");
+    await f.join(bare.id, s.org.id, "USER");
+    expect(
+      (
+        await f.call(
+          "get",
+          `/deployments?${ctx(s.org.id, s.group.id)}`,
+          await f.cookieFor(bare),
+        )
+      ).status,
+    ).toBe(403);
+  });
+
+  it("applies the organization flags to every group, with or without a group membership (MLOPS-08 D2)", async () => {
+    const s = await team();
+    // The deployer (organization write) is not in the group; the reader
+    // (organization read) neither.
+    expect(
+      (
+        await f.call(
+          "get",
+          `/deployments?${ctx(s.org.id, s.group.id)}`,
+          s.memberCookie,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await f.call(
+          "post",
+          "/deployments",
+          s.memberCookie,
+          deployBody(s.org.id, { groupId: s.group.id }),
+        )
+      ).status,
+    ).toBe(403);
     expect(
       (
         await f.call(
@@ -347,7 +398,59 @@ describe("MLOPS-05 org flag and authorization", () => {
           deployBody(s.org.id, { groupId: s.group.id }),
         )
       ).status,
+    ).toBe(201);
+  });
+
+  it("scopes a group flag to that group: the group is readable, the organization and other groups are not (MLOPS-08 AC-02, AC-03)", async () => {
+    const s = await team();
+    const other = await f.makeGroup(s.org.id, "Other");
+    const only = await f.makeUser("Gus Group");
+    await f.join(only.id, s.org.id, "USER");
+    await f.addToGroup(s.group.id, only.id, s.org.id, { readModels: true });
+    await f.addToGroup(other.id, only.id, s.org.id);
+    const cookie = await f.cookieFor(only);
+
+    expect(
+      (await f.call("get", `/deployments?${ctx(s.org.id, s.group.id)}`, cookie))
+        .status,
+    ).toBe(200);
+    expect(
+      (await f.call("get", `/models?${ctx(s.org.id, s.group.id)}`, cookie))
+        .status,
+    ).toBe(200);
+    for (const query of [ctx(s.org.id), ctx(s.org.id, other.id)]) {
+      expect(
+        (await f.call("get", `/deployments?${query}`, cookie)).status,
+      ).toBe(403);
+      expect((await f.call("get", `/models?${query}`, cookie)).status).toBe(
+        403,
+      );
+    }
+    // A group reader cannot deploy.
+    expect(
+      (
+        await f.call(
+          "post",
+          "/deployments",
+          cookie,
+          deployBody(s.org.id, { groupId: s.group.id }),
+        )
+      ).status,
     ).toBe(403);
+  });
+
+  it("lets deployModels imply read and takes effect on the next request (MLOPS-08 AC-01, AC-06)", async () => {
+    const s = await team();
+    const read = () =>
+      f.call("get", `/models?${ctx(s.org.id)}`, s.deployerCookie);
+    expect((await read()).status).toBe(200);
+
+    await prisma.organizationMembership.updateMany({
+      where: { userId: s.deployer.id },
+      data: { deployModels: false },
+    });
+
+    expect((await read()).status).toBe(403);
   });
 
   it("answers 404 for a deployment id of another context, never revealing it", async () => {

@@ -12,8 +12,13 @@ const ACTIVE = {
   active: true as const,
   userId: "user-1",
   contexts: [
-    { organizationId: "org-1", groupId: null, label: "Org" },
-    { organizationId: "org-1", groupId: "group-1", label: "Org / Group" },
+    { organizationId: "org-1", groupId: null, label: "Org", canWrite: true },
+    {
+      organizationId: "org-1",
+      groupId: "group-1",
+      label: "Org / Group",
+      canWrite: false,
+    },
   ],
   cacheTtlSeconds: 30,
 };

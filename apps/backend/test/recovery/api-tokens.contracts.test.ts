@@ -155,6 +155,20 @@ describe("RP0-16 /api/v1/api-tokens paths (AC-06, AC-11)", () => {
     }
   });
 
+  it("documents the additive permission status of a token (MLOPS-08 CR-009)", () => {
+    const token = resolve(
+      at(document, "components", "schemas", "ApiToken") as Json,
+    );
+
+    expect(token.required).toEqual(
+      expect.arrayContaining(["unusableScopes", "limitedByPermissions"]),
+    );
+    expect(at(token, "properties", "limitedByPermissions", "type")).toBe(
+      "boolean",
+    );
+    expect(at(token, "properties", "unusableScopes", "type")).toBe("array");
+  });
+
   it("documents DELETE with 204, 401 and 404", () => {
     const operation = at(document, "paths", TOKEN_PATH, "delete");
 

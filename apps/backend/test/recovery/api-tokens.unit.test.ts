@@ -23,6 +23,7 @@ const ALL = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 const NONE = {
   readInvoices: false,
@@ -30,6 +31,7 @@ const NONE = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 describe("RP0-16 token secrets (AC-06)", () => {

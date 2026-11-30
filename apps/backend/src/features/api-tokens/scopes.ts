@@ -10,9 +10,10 @@ export const INVOICE_SCOPES = [
 ] as const;
 
 /**
- * MLflow scopes. They are not backed by an invoice permission flag: any active
- * member of the token's organization (and of its group, for a group token) may
- * hold them; see `hasMlflowAccess`.
+ * MLflow scopes. They are backed by the models flags, not by an invoice flag:
+ * `mlflow:read` needs the effective read of models in the token's context
+ * (`readModels`, implied by `deployModels`) and `mlflow:write` needs the
+ * effective `deployModels` (the models WRITE flag); see `mlflowAccessOf`.
  */
 export const MLFLOW_SCOPES = ["mlflow:read", "mlflow:write"] as const;
 
@@ -35,6 +36,12 @@ export const FLAG_BY_SCOPE = {
   "invoices:delete-own": "deleteOwnInvoices",
   "invoices:delete-others": "deleteOthersInvoices",
 } as const satisfies Record<InvoiceScope, keyof InvoicePermissions>;
+
+/** Each MLflow scope maps to the access it needs (MLOPS-08). */
+export const ACCESS_BY_MLFLOW_SCOPE = {
+  "mlflow:read": "read",
+  "mlflow:write": "write",
+} as const satisfies Record<MlflowScope, "read" | "write">;
 
 const STORED_BY_SCOPE = {
   "invoices:read": "INVOICES_READ",

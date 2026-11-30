@@ -25,6 +25,7 @@ function flagsOf(permissions: InvoicePermissions) {
     deleteOwnInvoices: permissions.deleteOwnInvoices,
     deleteOthersInvoices: permissions.deleteOthersInvoices,
     deployModels: permissions.deployModels,
+    readModels: permissions.readModels,
   };
 }
 

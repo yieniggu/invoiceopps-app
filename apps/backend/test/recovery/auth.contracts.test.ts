@@ -72,6 +72,7 @@ describe("RP0-04 auth OpenAPI contract", () => {
         "deleteOwnInvoices",
         "deployModels",
         "readInvoices",
+        "readModels",
       ]);
     }
   });

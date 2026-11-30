@@ -80,12 +80,14 @@ const flagsOf = (row: {
   deleteOwnInvoices: boolean | null;
   deleteOthersInvoices: boolean | null;
   deployModels: boolean | null;
+  readModels: boolean | null;
 }) => ({
   readInvoices: row.readInvoices,
   createInvoices: row.createInvoices,
   deleteOwnInvoices: row.deleteOwnInvoices,
   deleteOthersInvoices: row.deleteOthersInvoices,
   deployModels: row.deployModels,
+  readModels: row.readModels,
 });
 
 describe("CR-209 permission changes are audited", () => {
@@ -332,6 +334,7 @@ describe("CR-209 permission changes are audited", () => {
         "deleteOwnInvoices",
         "deleteOthersInvoices",
         "deployModels",
+        "readModels",
         "mlEnabledFrom",
         "mlEnabledTo",
         "actorIsTarget",
@@ -423,6 +426,7 @@ describe("CR-210 self-grant is allowed and audited", () => {
         deleteOwnInvoices: stored.deleteOwnInvoices,
         deleteOthersInvoices: stored.deleteOthersInvoices,
         deployModels: false,
+        readModels: false,
       }).toEqual(NO_FLAGS);
     }
   });

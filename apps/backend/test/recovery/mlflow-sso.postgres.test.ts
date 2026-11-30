@@ -22,6 +22,7 @@ const app = createApp(database, auth, {
   mlflowCallbackUrl: CALLBACK,
 });
 const {
+  addToGroup,
   cookieFor,
   call,
   scenario: plainScenario,
@@ -40,6 +41,13 @@ const scenario = async () => {
   await prisma.organization.update({
     where: { id: s.org.id },
     data: { mlEnabled: true },
+  });
+  // MLOPS-08: the member reads models through the organization flag.
+  await prisma.organizationMembership.update({
+    where: {
+      userId_organizationId: { userId: s.member.id, organizationId: s.org.id },
+    },
+    data: { readModels: true },
   });
   return s;
 };
@@ -158,6 +166,40 @@ describe("MLflow SSO handoff against PostgreSQL", () => {
 
     expect(response.status).toBe(403);
     expect(response.headers.location).toBeUndefined();
+  });
+
+  it("refuses a member without any models flag even when the Models section is on (MLOPS-08 AC-02)", async () => {
+    const { s, cookie } = await memberWithSession();
+    await prisma.organizationMembership.updateMany({
+      where: { userId: s.member.id },
+      data: { readModels: false, deployModels: false },
+    });
+
+    const response = await authorize(cookie);
+
+    expect(response.status).toBe(403);
+    expect(response.headers.location).toBeUndefined();
+  });
+
+  it("lets a member whose only grant is a group flag through, with that group as the only context", async () => {
+    const { s, cookie } = await memberWithSession();
+    await prisma.organizationMembership.updateMany({
+      where: { userId: s.member.id },
+      data: { readModels: false },
+    });
+    await addToGroup(s.group.id, s.member.id, s.org.id, { readModels: true });
+
+    const child = await childFor(cookie);
+    const resolved = await introspect(child);
+
+    expect(resolved.body.contexts).toEqual([
+      {
+        organizationId: s.org.id,
+        groupId: s.group.id,
+        label: `${s.org.name} / Finance`,
+        canWrite: false,
+      },
+    ]);
   });
 
   it("makes a code single use, including under concurrent exchanges", async () => {

@@ -46,6 +46,7 @@ const FLAGS = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 // Every serializable transaction loses to a concurrent writer (Prisma P2034).
@@ -91,6 +92,7 @@ const OPERATIONS = [
         deleteOwnInvoices: false,
         deleteOthersInvoices: false,
         deployModels: false,
+        readModels: false,
       },
     },
   ],
@@ -104,6 +106,7 @@ const OPERATIONS = [
         deleteOwnInvoices: false,
         deleteOthersInvoices: false,
         deployModels: false,
+        readModels: false,
       },
     },
   ],

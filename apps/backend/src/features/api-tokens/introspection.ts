@@ -16,7 +16,7 @@ import {
   MIN_SERVICE_SECRET_LENGTH,
   validatedServiceSecret,
 } from "../../service-secret.js";
-import { hasMlflowAccess } from "./mlflow-access.js";
+import { allowedMlflowScopes, mlflowAccessOf } from "./mlflow-access.js";
 import { hashTokenSecret } from "./secret.js";
 import { fromStoredScopes, isMlflowScope, type MlflowScope } from "./scopes.js";
 
@@ -70,9 +70,12 @@ const INACTIVE: IntrospectResult = {
 export interface ApiTokenIntrospectionService {
   /**
    * Resolves a raw token. Active only when the hash matches, the token is not
-   * revoked or expired, it carries at least one MLflow scope and its owner is
-   * still an active member of its organization (and group). Every other case
-   * is the same `{ active: false }`: the reason is never disclosed.
+   * revoked or expired, it carries at least one MLflow scope and its owner
+   * still has effective read of models in its context (MLOPS-08). The answered
+   * scopes are the stored ones intersected with the owner's current access
+   * (a lost write drops `mlflow:write`), recomputed on every call: nothing is
+   * persisted when a permission is removed. Every other case is the same
+   * `{ active: false }`: the reason is never disclosed.
    */
   introspect(secret: string): Promise<IntrospectResult>;
 }
@@ -125,14 +128,15 @@ export function createApiTokenIntrospectionService(
       if (!row || row.revokedAt || isTokenExpired(row.expiresAt, at)) {
         return INACTIVE;
       }
-      const scopes = fromStoredScopes(row.scopes).filter(isMlflowScope);
-      if (scopes.length === 0) return INACTIVE;
-      const allowed = await hasMlflowAccess(prisma, {
+      const stored = fromStoredScopes(row.scopes).filter(isMlflowScope);
+      if (stored.length === 0) return INACTIVE;
+      const access = await mlflowAccessOf(prisma, {
         userId: row.userId,
         organizationId: row.organizationId,
         groupId: row.groupId,
       });
-      if (!allowed) return INACTIVE;
+      const scopes = allowedMlflowScopes(access, stored);
+      if (scopes.length === 0) return INACTIVE;
       touchLastUsed(row.id, at);
       return {
         active: true,

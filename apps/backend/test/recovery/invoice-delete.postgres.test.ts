@@ -43,11 +43,13 @@ const DELETE_OTHERS = {
   ...NO_FLAGS,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 const DELETE_BOTH = {
   ...DELETE_OWN,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 const UNIQUE_VIOLATION = "23505";
 const FK_VIOLATION = "23503";

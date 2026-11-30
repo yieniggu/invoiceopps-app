@@ -173,6 +173,7 @@ describe("consolidated schema on real PostgreSQL", () => {
       "id",
       "organizationId",
       "readInvoices",
+      "readModels",
       "userId",
     ]);
   });
@@ -197,7 +198,7 @@ describe("consolidated schema on real PostgreSQL", () => {
       [randomUUID(), group, memberB, org],
     );
     const result = await client.query(
-      `SELECT "userId","readInvoices","createInvoices","deleteOwnInvoices","deleteOthersInvoices","deployModels"
+      `SELECT "userId","readInvoices","createInvoices","deleteOwnInvoices","deleteOthersInvoices","deployModels","readModels"
        FROM "GroupMembership" WHERE "groupId" = $1`,
       [group],
     );
@@ -210,6 +211,7 @@ describe("consolidated schema on real PostgreSQL", () => {
       deleteOwnInvoices: false,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     });
     expect(byUser[memberB]).toMatchObject({
       readInvoices: false,
@@ -217,6 +219,7 @@ describe("consolidated schema on real PostgreSQL", () => {
       deleteOwnInvoices: false,
       deleteOthersInvoices: false,
       deployModels: false,
+      readModels: false,
     });
   });
 
@@ -711,7 +714,94 @@ describe("B3c follow-up migration", () => {
       "20261126000000_prediction_org_deployment_on_group_invoice",
       "20261127000000_prediction_integrity_and_audit",
       "20261128000000_prediction_queue_metrics_indexes",
+      "20261130000000_models_read_permission",
     ]);
+  });
+
+  describe("models read permission migration (MLOPS-08)", () => {
+    const migrationSql = readFile(
+      new URL(
+        "../../prisma/migrations/20261130000000_models_read_permission/migration.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    async function seedMember(mlEnabled: boolean) {
+      const org = await createOrganization(`ml-${mlEnabled}`);
+      await client.query(
+        'UPDATE "Organization" SET "mlEnabled" = $2 WHERE "id" = $1',
+        [org, mlEnabled],
+      );
+      const group = await createGroup(org);
+      const user = await createUser("ml-member");
+      await client.query(
+        'INSERT INTO "OrganizationMembership" ("id","userId","organizationId","role","deployModels") VALUES ($1,$2,$3,\'USER\',true)',
+        [randomUUID(), user, org],
+      );
+      await client.query(
+        'INSERT INTO "GroupMembership" ("id","groupId","userId","organizationId","deployModels") VALUES ($1,$2,$3,$4,false)',
+        [randomUUID(), group, user, org],
+      );
+      return { org, user };
+    }
+
+    const flagsOf = async (user: string) => {
+      const organization = await client.query(
+        'SELECT "readModels","deployModels" FROM "OrganizationMembership" WHERE "userId" = $1',
+        [user],
+      );
+      const group = await client.query(
+        'SELECT "readModels","deployModels" FROM "GroupMembership" WHERE "userId" = $1',
+        [user],
+      );
+      return { organization: organization.rows[0], group: group.rows[0] };
+    };
+
+    it("adds readModels with default false on both memberships and a nullable audit column", async () => {
+      const columns = await client.query(
+        `SELECT table_name, is_nullable, column_default FROM information_schema.columns
+         WHERE table_schema = current_schema() AND column_name = 'readModels'
+         ORDER BY table_name`,
+      );
+      expect(columns.rows).toEqual([
+        {
+          table_name: "GroupMembership",
+          is_nullable: "NO",
+          column_default: "false",
+        },
+        {
+          table_name: "OrganizationMembership",
+          is_nullable: "NO",
+          column_default: "false",
+        },
+        {
+          table_name: "PlatformAdministrativeAuditEvent",
+          is_nullable: "YES",
+          column_default: null,
+        },
+      ]);
+    });
+
+    it("backfills group memberships of ML-enabled organizations only, leaving organization flags and deployModels untouched, and re-applies idempotently", async () => {
+      await client.query("BEGIN");
+      try {
+        const enabled = await seedMember(true);
+        const disabled = await seedMember(false);
+        await client.query(await migrationSql);
+        await client.query(await migrationSql);
+        expect(await flagsOf(enabled.user)).toEqual({
+          organization: { readModels: false, deployModels: true },
+          group: { readModels: true, deployModels: false },
+        });
+        expect(await flagsOf(disabled.user)).toEqual({
+          organization: { readModels: false, deployModels: true },
+          group: { readModels: false, deployModels: false },
+        });
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    });
   });
 
   it("creates the prediction queue gauge indexes and re-applies idempotently (CR-516)", async () => {

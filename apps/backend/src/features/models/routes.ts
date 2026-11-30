@@ -54,7 +54,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor is not an active member of the context",
+          "the actor lacks the effective read of models (readModels or deployModels) in the context",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         503: unavailableOrRetryableResponse(UNAVAILABLE),
@@ -79,7 +79,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor is not an active member of the context",
+          "the actor lacks the effective read of models (readModels or deployModels) in the context",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         503: unavailableOrRetryableResponse(UNAVAILABLE),
@@ -105,7 +105,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor is not an active member of the context or lacks deployModels in it (organization flag, or organization OR group flag in a group)",
+          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or, below that, the effective read of models",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         409: errorResponse(
@@ -136,7 +136,7 @@ export function createModelsOperations(
         400: validationResponse("invalid body or context query"),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor is not an active member of the context or lacks deployModels in it",
+          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or the effective read of models",
         ),
         404: notFoundResponse(
           `${NOT_AVAILABLE}; or the deployment does not exist in exactly this context (another organization or group, or a malformed id)`,
@@ -165,7 +165,7 @@ export function createModelsOperations(
         400: validationResponse("invalid context query"),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor is not an active member of the context or lacks deployModels in it",
+          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or the effective read of models",
         ),
         404: notFoundResponse(
           `${NOT_AVAILABLE}; or the deployment does not exist in exactly this context`,

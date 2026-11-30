@@ -15,6 +15,7 @@ const flags = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 
 function harness(

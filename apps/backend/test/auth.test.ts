@@ -331,6 +331,7 @@ const NO_FLAGS = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 describe("APP-03 profile HTTP contract", () => {
@@ -599,6 +600,7 @@ describe("APP-04 groups HTTP contract", () => {
     deleteOwnInvoices: false,
     deleteOthersInvoices: false,
     deployModels: false,
+    readModels: false,
   };
   const group = {
     id: "group-2",

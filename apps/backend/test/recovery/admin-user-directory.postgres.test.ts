@@ -552,6 +552,7 @@ describe("AC-02 GET /api/v1/admin/users/{userId}", () => {
       readInvoices: true,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     });
     const g2 = await makeGroup(orgA.id, "Beta group");
     const g1 = await makeGroup(orgA.id, "Alpha group");
@@ -583,6 +584,7 @@ describe("AC-02 GET /api/v1/admin/users/{userId}", () => {
           readInvoices: true,
           deleteOthersInvoices: true,
           deployModels: false,
+          readModels: false,
         },
         groups: [
           { group: { id: g1.id, name: "Alpha group" }, permissions: NO_FLAGS },

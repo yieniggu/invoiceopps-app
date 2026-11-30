@@ -86,14 +86,32 @@ const body = (
   ...extra,
 });
 
-/** A member with NO invoice flags: MLflow scopes must not depend on them. */
-async function memberScenario() {
+type ModelsFlags = Partial<{ readModels: boolean; deployModels: boolean }>;
+
+const setOrgFlags = (
+  s: { org: { id: string } },
+  userId: string,
+  flags: ModelsFlags,
+) =>
+  prisma.organizationMembership.update({
+    where: { userId_organizationId: { userId, organizationId: s.org.id } },
+    data: flags,
+  });
+
+/**
+ * A member with NO invoice flags (MLflow scopes must not depend on them) and
+ * the organization-level models WRITE flag (MLOPS-08: write implies read, and
+ * an organization flag applies to every group of the organization). The
+ * scoped cases below downgrade it explicitly.
+ */
+async function memberScenario(flags: ModelsFlags = { deployModels: true }) {
   const s = await scenario();
+  await setOrgFlags(s, s.member.id, flags);
   return { s, cookie: await cookieFor(s.member) };
 }
 
 describe("MLOPS-01 emission of mlflow scopes", () => {
-  it("lets an active org member mint mlflow:read and mlflow:write without invoice flags", async () => {
+  it("lets a member with the models write flag mint mlflow:read and mlflow:write without invoice flags", async () => {
     const { s, cookie } = await memberScenario();
 
     const response = await emit(
@@ -123,16 +141,99 @@ describe("MLOPS-01 emission of mlflow scopes", () => {
     expect(response.body.token.groupId).toBe(s.group.id);
   });
 
-  it("answers 403 for a group token when the user is not in that group", async () => {
-    const { s, cookie } = await memberScenario();
+  it("lets an organization flag cover a group token without a group membership (MLOPS-08 D2)", async () => {
+    const { s, cookie } = await memberScenario({ readModels: true });
 
     const response = await emit(
       cookie,
       body(s.org.id, ["mlflow:read"], { groupId: s.group.id }),
     );
 
+    expect(response.status).toBe(201);
+    expect(response.body.token.groupId).toBe(s.group.id);
+  });
+
+  it("answers 403 to every mlflow scope without any models flag, in the organization and in a group (AC-02, AC-03)", async () => {
+    const { s, cookie } = await memberScenario({});
+    await addToGroup(s.group.id, s.member.id, s.org.id);
+
+    for (const extra of [{}, { groupId: s.group.id }]) {
+      for (const scope of ["mlflow:read", "mlflow:write"] as const) {
+        const response = await emit(cookie, body(s.org.id, [scope], extra));
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe("FORBIDDEN");
+      }
+    }
+    expect(
+      await prisma.apiToken.count({ where: { userId: s.member.id } }),
+    ).toBe(0);
+  });
+
+  it("lets read-only members mint mlflow:read but answers 403 to mlflow:write (AC-04)", async () => {
+    const { s, cookie } = await memberScenario({ readModels: true });
+
+    const read = await emit(cookie, body(s.org.id, ["mlflow:read"]));
+    const write = await emit(cookie, body(s.org.id, ["mlflow:write"]));
+    const both = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:read", "mlflow:write"]),
+    );
+
+    expect(read.status).toBe(201);
+    expect(write.status).toBe(403);
+    expect(both.status).toBe(403);
+  });
+
+  it("scopes a group flag to that group only: no organization token, no other group", async () => {
+    const { s, cookie } = await memberScenario({});
+    const other = await prisma.group.create({
+      data: { organizationId: s.org.id, name: "Other" },
+    });
+    await addToGroup(s.group.id, s.member.id, s.org.id, { readModels: true });
+    await addToGroup(other.id, s.member.id, s.org.id);
+
+    const inGroup = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:read"], { groupId: s.group.id }),
+    );
+    const writeInGroup = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:write"], { groupId: s.group.id }),
+    );
+    const inOrganization = await emit(cookie, body(s.org.id, ["mlflow:read"]));
+    const inOther = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:read"], { groupId: other.id }),
+    );
+
+    expect(inGroup.status).toBe(201);
+    expect(writeInGroup.status).toBe(403);
+    expect(inOrganization.status).toBe(403);
+    expect(inOther.status).toBe(403);
+  });
+
+  it("treats a group deployModels as write and read in that group", async () => {
+    const { s, cookie } = await memberScenario({});
+    await addToGroup(s.group.id, s.member.id, s.org.id, {
+      deployModels: true,
+    });
+
+    const response = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:read", "mlflow:write"], { groupId: s.group.id }),
+    );
+
+    expect(response.status).toBe(201);
+  });
+
+  it("grants nothing to an ADMIN without flags", async () => {
+    const s = await scenario();
+    const response = await emit(
+      await cookieFor(s.admin),
+      body(s.org.id, ["mlflow:read"]),
+    );
+
     expect(response.status).toBe(403);
-    expect(response.body.error.code).toBe("FORBIDDEN");
   });
 
   it("answers 404 to a non-member of the organization", async () => {
@@ -231,17 +332,22 @@ describe("MLOPS-01 POST /internal/api-tokens/introspect", () => {
     // The write is fire-and-forget; a thin wrapper keeps its promise so the
     // test waits for the write itself (no sleeping) before it looks.
     const writes: Promise<unknown>[] = [];
-    const tracked = {
-      apiToken: {
-        findUnique: (args: never) => prisma.apiToken.findUnique(args),
-        updateMany: (args: never) => {
-          const write = prisma.apiToken.updateMany(args);
-          writes.push(write.catch(() => undefined));
-          return write;
-        },
+    // Only apiToken is wrapped; every other delegate (the MLflow access check
+    // reads users, organizations and memberships) is the real client.
+    const apiToken = {
+      findUnique: (args: never) => prisma.apiToken.findUnique(args),
+      updateMany: (args: never) => {
+        const write = prisma.apiToken.updateMany(args);
+        writes.push(write.catch(() => undefined));
+        return write;
       },
-      organizationMembership: prisma.organizationMembership,
-    } as unknown as PrismaClient;
+    };
+    const tracked = new Proxy(prisma, {
+      get: (target, property, receiver) =>
+        property === "apiToken"
+          ? apiToken
+          : Reflect.get(target, property, receiver),
+    }) as unknown as PrismaClient;
     const service = createApiTokenIntrospectionService(tracked);
     const lastUsed = async () =>
       (await prisma.apiToken.findUniqueOrThrow({ where: { id: tokenId } }))
@@ -335,9 +441,11 @@ describe("MLOPS-01 POST /internal/api-tokens/introspect", () => {
     expect((await introspect(secret)).body.active).toBe(false);
   });
 
-  it("reports a group token inactive once the group membership is removed", async () => {
-    const { s, cookie } = await memberScenario();
-    await addToGroup(s.group.id, s.member.id, s.org.id);
+  it("reports a group token inactive once the group membership carrying the flag is removed", async () => {
+    const { s, cookie } = await memberScenario({});
+    await addToGroup(s.group.id, s.member.id, s.org.id, {
+      deployModels: true,
+    });
     const created = await emit(
       cookie,
       body(s.org.id, ["mlflow:write"], { groupId: s.group.id }),
@@ -377,6 +485,122 @@ describe("MLOPS-01 POST /internal/api-tokens/introspect", () => {
       await mutate(s);
       expect((await introspect(secret)).body.active).toBe(false);
     }
+  });
+
+  it("drops mlflow:write at the next introspection when the owner loses write but keeps read (AC-04, AC-06)", async () => {
+    const { s, secret } = await mint();
+    expect((await introspect(secret)).body.scopes).toEqual([
+      "mlflow:read",
+      "mlflow:write",
+    ]);
+
+    await setOrgFlags(s, s.member.id, {
+      deployModels: false,
+      readModels: true,
+    });
+    const response = await introspect(secret);
+
+    expect(response.body).toMatchObject({
+      active: true,
+      scopes: ["mlflow:read"],
+    });
+    // Nothing was revoked or rewritten in the database.
+    const stored = await prisma.apiToken.findFirstOrThrow({
+      where: { userId: s.member.id },
+    });
+    expect(stored.scopes).toEqual(["MLFLOW_READ", "MLFLOW_WRITE"]);
+    expect(stored.revokedAt).toBeNull();
+  });
+
+  it("lists the permission status of the token without changing its scopes (CR-009)", async () => {
+    const { s, cookie, tokenId } = await mint(["mlflow:write"]);
+    const list = () =>
+      call("get", `/api-tokens?organizationId=${s.org.id}`, cookie);
+    const find = async () =>
+      (await list()).body.items.find(
+        (item: { id: string }) => item.id === tokenId,
+      );
+
+    expect(await find()).toMatchObject({
+      scopes: ["mlflow:write"],
+      unusableScopes: [],
+      limitedByPermissions: false,
+    });
+
+    await setOrgFlags(s, s.member.id, {
+      deployModels: false,
+      readModels: true,
+    });
+    expect(await find()).toMatchObject({
+      scopes: ["mlflow:write"],
+      unusableScopes: ["mlflow:write"],
+      limitedByPermissions: true,
+    });
+    // Introspection semantics are unchanged: the token is simply inactive.
+    const stored = await prisma.apiToken.findFirstOrThrow({
+      where: { id: tokenId },
+    });
+    expect(stored.scopes).toEqual(["MLFLOW_WRITE"]);
+  });
+
+  it("offers no group a user without organization read is not a member of (CR-004)", async () => {
+    const { s, cookie } = await memberScenario({});
+    await prisma.group.create({
+      data: { organizationId: s.org.id, name: "Unrelated" },
+    });
+    await addToGroup(s.group.id, s.member.id, s.org.id, { readModels: true });
+    const authorize = await request(app)
+      .get("/api/v1/mlflow/authorize")
+      .query({ redirect_uri: CALLBACK, state: "s".repeat(24) })
+      .set("Host", "127.0.0.1")
+      .set("Cookie", cookie);
+    const code = new URL(authorize.headers.location as string).searchParams.get(
+      "code",
+    ) as string;
+    const exchanged = await request(app)
+      .post("/internal/sessions/exchange")
+      .set("Host", "127.0.0.1")
+      .set("Authorization", `Bearer ${SERVICE_SECRET}`)
+      .send({ code });
+    const response = await request(app)
+      .post("/internal/sessions/introspect")
+      .set("Host", "127.0.0.1")
+      .set("Authorization", `Bearer ${SERVICE_SECRET}`)
+      .send({ sessionToken: exchanged.body.sessionToken });
+
+    expect(
+      response.body.contexts.map((c: { groupId: string | null }) => c.groupId),
+    ).toEqual([s.group.id]);
+  });
+
+  it("reports an organization token inactive once the owner loses every models flag, and active again when regranted (AC-02, AC-06)", async () => {
+    const { s, secret } = await mint();
+
+    await setOrgFlags(s, s.member.id, { deployModels: false });
+    expect((await introspect(secret)).body).toEqual({
+      active: false,
+      cacheTtlSeconds: 5,
+    });
+
+    await setOrgFlags(s, s.member.id, { readModels: true });
+    expect((await introspect(secret)).body).toMatchObject({
+      active: true,
+      scopes: ["mlflow:read"],
+    });
+  });
+
+  it("keeps a group token active through the organization flag and ends it when that flag is gone (AC-03)", async () => {
+    const { s, cookie } = await memberScenario({ deployModels: true });
+    const created = await emit(
+      cookie,
+      body(s.org.id, ["mlflow:read", "mlflow:write"], { groupId: s.group.id }),
+    );
+    expect(created.status).toBe(201);
+    expect((await introspect(created.body.secret)).body.active).toBe(true);
+
+    await setOrgFlags(s, s.member.id, { deployModels: false });
+
+    expect((await introspect(created.body.secret)).body.active).toBe(false);
   });
 
   it("refuses a wrong or missing service credential", async () => {
@@ -430,9 +654,8 @@ describe("MLOPS-02 POST /internal/sessions/introspect", () => {
     return exchanged.body.sessionToken as string;
   };
 
-  it("returns the organization context and every group the user belongs to", async () => {
+  it("returns the organization context and every group of it with canWrite when the organization flag grants write", async () => {
     const { s, cookie } = await memberScenario();
-    await addToGroup(s.group.id, s.member.id, s.org.id);
 
     const response = await introspectSession(await childOf(cookie));
 
@@ -441,16 +664,72 @@ describe("MLOPS-02 POST /internal/sessions/introspect", () => {
     expect(response.body.userId).toBe(s.member.id);
     expect(response.body.cacheTtlSeconds).toBe(30);
     expect(response.body.contexts).toEqual([
-      { organizationId: s.org.id, groupId: null, label: s.org.name },
+      {
+        organizationId: s.org.id,
+        groupId: null,
+        label: s.org.name,
+        canWrite: true,
+      },
       {
         organizationId: s.org.id,
         groupId: s.group.id,
         label: `${s.org.name} / Finance`,
+        canWrite: true,
       },
     ]);
   });
 
-  it("does not list groups the user is not a member of or other organizations", async () => {
+  it("lists a group only through a flag that grants read, with canWrite following the write flag (AC-03, AC-05)", async () => {
+    const { s, cookie } = await memberScenario({});
+    const other = await prisma.group.create({
+      data: { organizationId: s.org.id, name: "Other" },
+    });
+    await addToGroup(s.group.id, s.member.id, s.org.id, { readModels: true });
+    await addToGroup(other.id, s.member.id, s.org.id);
+    const child = await childOf(cookie);
+
+    expect((await introspectSession(child)).body.contexts).toEqual([
+      {
+        organizationId: s.org.id,
+        groupId: s.group.id,
+        label: `${s.org.name} / Finance`,
+        canWrite: false,
+      },
+    ]);
+
+    await prisma.groupMembership.updateMany({
+      where: { groupId: s.group.id, userId: s.member.id },
+      data: { deployModels: true },
+    });
+    expect(
+      (await introspectSession(child)).body.contexts.map(
+        (context: { canWrite: boolean }) => context.canWrite,
+      ),
+    ).toEqual([true]);
+  });
+
+  it("recomputes contexts on every call: losing write flips canWrite and losing read ends the session (AC-06)", async () => {
+    const { s, cookie } = await memberScenario();
+    const child = await childOf(cookie);
+
+    await setOrgFlags(s, s.member.id, {
+      deployModels: false,
+      readModels: true,
+    });
+    expect(
+      (await introspectSession(child)).body.contexts.map(
+        (context: { canWrite: boolean }) => context.canWrite,
+      ),
+    ).toEqual([false, false]);
+
+    await setOrgFlags(s, s.member.id, { readModels: false });
+    expect((await introspectSession(child)).body).toEqual({
+      active: false,
+      cacheTtlSeconds: 5,
+    });
+  });
+
+  it("does not list other organizations", async () => {
     const { s, cookie } = await memberScenario();
     const other = await prisma.organization.create({
       data: { name: "Other", slug: `other-${s.org.id}` },
@@ -461,9 +740,11 @@ describe("MLOPS-02 POST /internal/sessions/introspect", () => {
 
     const response = await introspectSession(await childOf(cookie));
 
-    expect(response.body.contexts).toEqual([
-      { organizationId: s.org.id, groupId: null, label: s.org.name },
-    ]);
+    expect(
+      response.body.contexts.map(
+        (context: { organizationId: string }) => context.organizationId,
+      ),
+    ).toEqual([s.org.id, s.org.id]);
   });
 
   it("reports inactive without a reason for unknown, logged-out and expired sessions", async () => {

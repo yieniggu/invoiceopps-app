@@ -85,6 +85,7 @@ export const AuthProfileSchema = z
               deleteOwnInvoices: false,
               deleteOthersInvoices: false,
               deployModels: false,
+              readModels: false,
             },
             groups: [
               {
@@ -95,6 +96,7 @@ export const AuthProfileSchema = z
                   deleteOwnInvoices: false,
                   deleteOthersInvoices: false,
                   deployModels: false,
+                  readModels: false,
                 },
                 effective: {
                   readInvoices: true,
@@ -102,6 +104,7 @@ export const AuthProfileSchema = z
                   deleteOwnInvoices: false,
                   deleteOthersInvoices: false,
                   deployModels: false,
+                  readModels: false,
                 },
               },
             ],

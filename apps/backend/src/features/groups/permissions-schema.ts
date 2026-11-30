@@ -3,10 +3,12 @@ import { z } from "zod";
 const flag = z.boolean();
 
 /**
- * The five independent flags of one membership (four invoice flags and
- * `deployModels`); none implies another. `deployModels` defaults to false when
- * a CREATE request omits it (a new membership has no history); a PUT
- * replacement uses InvoicePermissionsUpdateSchema, where omitting it means
+ * The six stored flags of one membership (four invoice flags, `deployModels`
+ * as the models WRITE flag and `readModels` as the models READ flag); none
+ * implies another in storage (the effective read also covers write, see
+ * invoice-permissions.ts). The two models flags default to false when a
+ * CREATE request omits them (a new membership has no history); a PUT
+ * replacement uses InvoicePermissionsUpdateSchema, where omitting them means
  * "unchanged".
  */
 export const InvoicePermissionsSchema = z
@@ -16,18 +18,20 @@ export const InvoicePermissionsSchema = z
     deleteOwnInvoices: flag,
     deleteOthersInvoices: flag,
     deployModels: flag.default(false),
+    readModels: flag.default(false),
   })
   .strict()
   .meta({
     id: "InvoicePermissions",
     description:
-      "Five independent flags of one membership (readInvoices, createInvoices, deleteOwnInvoices, deleteOthersInvoices and deployModels, which allows deploying registered models); none implies another and no role grants any of them. deployModels may be omitted when a membership is created and then means false; a PUT replacement may omit it and then keeps the current value.",
+      "Six flags of one membership (readInvoices, createInvoices, deleteOwnInvoices, deleteOthersInvoices, deployModels, which allows writing and deploying models, and readModels, which allows viewing models); no role grants any of them. In effective permissions deployModels also implies reading models. deployModels and readModels may be omitted when a membership is created and then mean false; a PUT replacement may omit them and then keeps the current values.",
   });
 
 /**
  * Permissions of a PUT replacement. Same flags, but an omitted `deployModels`
- * means "unchanged" (it is NOT reset to false): a client that predates the flag
- * must not silently revoke it by replacing the four invoice flags.
+ * or `readModels` means "unchanged" (it is NOT reset to false): a client that
+ * predates a flag must not silently revoke it by replacing the four invoice
+ * flags.
  */
 export const InvoicePermissionsUpdateSchema = z
   .object({
@@ -36,12 +40,13 @@ export const InvoicePermissionsUpdateSchema = z
     deleteOwnInvoices: flag,
     deleteOthersInvoices: flag,
     deployModels: flag.optional(),
+    readModels: flag.optional(),
   })
   .strict()
   .meta({
     id: "InvoicePermissionsUpdate",
     description:
-      "Permissions of a replacement (PUT): the four invoice flags are required and replaced; deployModels is optional and, when omitted, keeps the member's current value (it is not reset to false).",
+      "Permissions of a replacement (PUT): the four invoice flags are required and replaced; deployModels and readModels are optional and, when omitted, keep the member's current value (they are not reset to false).",
   });
 
 /** Body of the two PUT .../permissions operations (atomic replace). */
@@ -69,5 +74,5 @@ export const BulkPermissionsUpdateRequestSchema = z
   .meta({
     id: "BulkPermissionsUpdateRequest",
     description:
-      "Replaces the permissions of every listed member, all or nothing. An omitted deployModels keeps each member's current value.",
+      "Replaces the permissions of every listed member, all or nothing. An omitted deployModels or readModels keeps each member's current value.",
   });

@@ -167,6 +167,7 @@ const flags = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 const allFalse = {
   readInvoices: false,
@@ -174,6 +175,7 @@ const allFalse = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 const permissionCases: Case[] = [
   ["all four flags", { permissions: flags }, flags],
@@ -185,6 +187,7 @@ const permissionCases: Case[] = [
         ...flags,
         deleteOthersInvoices: undefined,
         deployModels: false,
+        readModels: false,
       },
     },
     "reject",

@@ -48,6 +48,14 @@ async function world(mlEnabled: boolean) {
     where: { id: s.org.id },
     data: { mlEnabled },
   });
+  // MLOPS-08: the member reads and writes models through the organization
+  // flag, so the switch is the only thing that differs between the worlds.
+  await prisma.organizationMembership.update({
+    where: {
+      userId_organizationId: { userId: s.member.id, organizationId: s.org.id },
+    },
+    data: { deployModels: true },
+  });
   return {
     ...s,
     adminCookie: await f.cookieFor(s.admin),
@@ -148,7 +156,7 @@ describe("mlEnabled gates every MLflow access (CR-509)", () => {
       where: { id: other.id },
       data: { mlEnabled: true },
     });
-    await f.join(s.member.id, other.id, "USER");
+    await f.join(s.member.id, other.id, "USER", { readModels: true });
     const child = await childSession(s.memberCookie);
     const contexts = async () =>
       (await internal("/internal/sessions/introspect", { sessionToken: child }))

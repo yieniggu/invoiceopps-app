@@ -77,6 +77,7 @@ function toMembershipDto(row: {
   deleteOwnInvoices: boolean;
   deleteOthersInvoices: boolean;
   deployModels: boolean;
+  readModels: boolean;
 }): MembershipDto {
   return {
     userId: row.userId,
@@ -696,7 +697,7 @@ export function createOrganizationService(
               data: permissions,
               select: MEMBERSHIP_SELECT,
             });
-            // Audited with the stored flags, so an omitted deployModels shows
+            // Audited with the stored flags, so an omitted models flag shows
             // its unchanged value.
             await auditPermissionsChanged(
               transaction,
@@ -741,7 +742,7 @@ export function createOrganizationService(
               select: MEMBERSHIP_SELECT,
             });
             const byUser = new Map(rows.map((row) => [row.userId, row]));
-            // Audited with the stored flags (an omitted deployModels shows
+            // Audited with the stored flags (an omitted models flag shows
             // its unchanged value).
             await auditPermissionsChanged(
               transaction,

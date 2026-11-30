@@ -72,6 +72,7 @@ async function orgFlags(userId: string, organizationId: string) {
     deleteOwnInvoices: row.deleteOwnInvoices,
     deleteOthersInvoices: row.deleteOthersInvoices,
     deployModels: row.deployModels,
+    readModels: row.readModels,
   };
 }
 
@@ -85,6 +86,7 @@ async function groupFlags(userId: string, groupId: string) {
     deleteOwnInvoices: row.deleteOwnInvoices,
     deleteOthersInvoices: row.deleteOthersInvoices,
     deployModels: row.deployModels,
+    readModels: row.readModels,
   };
 }
 
@@ -718,10 +720,11 @@ async function settled(send: () => PromiseLike<Response>) {
   throw new Error("request still conflicted after the bounded client retries");
 }
 
-// The four invoice flags move together in these races; `deployModels` is a
-// separate decision that ALL_FLAGS leaves off.
+// The four invoice flags move together in these races; the models flags are
+// separate decisions that ALL_FLAGS leaves off.
 const isUniform = ({
   deployModels: _deployModels,
+  readModels: _readModels,
   ...flags
 }: Record<string, boolean>) => new Set(Object.values(flags)).size === 1;
 

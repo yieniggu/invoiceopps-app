@@ -71,6 +71,7 @@ async function storedFlags(userId: string, organizationId: string) {
     deleteOwnInvoices: row.deleteOwnInvoices,
     deleteOthersInvoices: row.deleteOthersInvoices,
     deployModels: false,
+    readModels: false,
   };
 }
 
@@ -84,6 +85,7 @@ async function storedGroupFlags(userId: string, groupId: string) {
     deleteOwnInvoices: row.deleteOwnInvoices,
     deleteOthersInvoices: row.deleteOthersInvoices,
     deployModels: false,
+    readModels: false,
   };
 }
 
@@ -110,6 +112,7 @@ describe("RP0-22 PUT organization membership permissions", () => {
         ...NO_FLAGS,
         deleteOthersInvoices: true,
         deployModels: false,
+        readModels: false,
       },
     });
     expect(second.status).toBe(200);
@@ -117,6 +120,7 @@ describe("RP0-22 PUT organization membership permissions", () => {
       ...NO_FLAGS,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     });
   });
 
@@ -687,6 +691,7 @@ describe("CR-103 administrative races", () => {
       deleteOwnInvoices: true,
       deleteOthersInvoices: true,
       deployModels: false,
+      readModels: false,
     },
   };
 

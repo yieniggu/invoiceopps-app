@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   canDeleteInvoice,
   NO_INVOICE_PERMISSIONS,
+  PERMISSION_SELECT,
+  permissionsOf,
   resolveEffectivePermissions,
   type InvoicePermissions,
 } from "../../src/features/groups/invoice-permissions.js";
@@ -26,6 +28,7 @@ const COMBINATIONS: InvoicePermissions[] = Array.from(
     deleteOwnInvoices: (bits & 4) !== 0,
     deleteOthersInvoices: (bits & 8) !== 0,
     deployModels: false,
+    readModels: false,
   }),
 );
 
@@ -35,6 +38,7 @@ const ALL_FALSE: InvoicePermissions = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 function or(a: InvoicePermissions, b: InvoicePermissions): InvoicePermissions {
@@ -44,6 +48,7 @@ function or(a: InvoicePermissions, b: InvoicePermissions): InvoicePermissions {
     deleteOwnInvoices: a.deleteOwnInvoices || b.deleteOwnInvoices,
     deleteOthersInvoices: a.deleteOthersInvoices || b.deleteOthersInvoices,
     deployModels: a.deployModels || b.deployModels,
+    readModels: a.readModels || b.readModels,
   };
 }
 
@@ -217,6 +222,102 @@ describe("RP0-22 effective permissions gates", () => {
         }),
       ).toEqual(only);
     }
+  });
+});
+
+// MLOPS-08: the models flags. `deployModels` is the WRITE flag and `readModels`
+// the READ flag; the effective read is `readModels || deployModels` (write
+// implies read), computed by the resolver and never stored.
+const MODEL_FLAGS = [
+  { readModels: false, deployModels: false },
+  { readModels: true, deployModels: false },
+  { readModels: false, deployModels: true },
+  { readModels: true, deployModels: true },
+];
+const MODEL_PAIRS = MODEL_FLAGS.flatMap((org) =>
+  MODEL_FLAGS.map((group) => ({ org, group })),
+);
+
+describe("MLOPS-08 effective models permissions", () => {
+  const resolve = (
+    org: (typeof MODEL_FLAGS)[number],
+    group: (typeof MODEL_FLAGS)[number] | null,
+    scope: "organization" | "group",
+  ) =>
+    resolveEffectivePermissions({
+      organizationEnabled: true,
+      onboardingComplete: true,
+      organizationMembership: { permissions: { ...ALL_FALSE, ...org } },
+      groupMembership: group && { permissions: { ...ALL_FALSE, ...group } },
+      scope,
+    });
+
+  it.each(MODEL_PAIRS)(
+    "ORs organization and group flags and lets write imply read for org=$org group=$group",
+    ({ org, group }) => {
+      const effective = resolve(org, group, "group");
+      expect(effective.deployModels).toBe(
+        org.deployModels || group.deployModels,
+      );
+      expect(effective.readModels).toBe(
+        org.readModels ||
+          group.readModels ||
+          org.deployModels ||
+          group.deployModels,
+      );
+    },
+  );
+
+  it.each(MODEL_FLAGS)(
+    "cascades the organization flags to a group without membership for %j",
+    (org) => {
+      const effective = resolve(org, null, "group");
+      expect(effective.deployModels).toBe(org.deployModels);
+      expect(effective.readModels).toBe(org.readModels || org.deployModels);
+    },
+  );
+
+  it.each(MODEL_PAIRS)(
+    "uses only the organization flags in organization scope for org=$org group=$group",
+    ({ org, group }) => {
+      const effective = resolve(org, group, "organization");
+      expect(effective.deployModels).toBe(org.deployModels);
+      expect(effective.readModels).toBe(org.readModels || org.deployModels);
+    },
+  );
+
+  it("never lets readModels grant write or any invoice flag", () => {
+    expect(
+      resolve({ readModels: true, deployModels: false }, null, "group"),
+    ).toEqual({ ...ALL_FALSE, readModels: true });
+  });
+
+  it.each(["organization", "group"] as const)(
+    "grants no model access when the organization is disabled or onboarding is pending in %s scope",
+    (scope) => {
+      const flags = { ...ALL_FALSE, readModels: true, deployModels: true };
+      for (const gate of [
+        { organizationEnabled: false, onboardingComplete: true },
+        { organizationEnabled: true, onboardingComplete: false },
+      ]) {
+        expect(
+          resolveEffectivePermissions({
+            ...gate,
+            organizationMembership: { permissions: flags },
+            groupMembership: { permissions: flags },
+            scope,
+          }),
+        ).toEqual(ALL_FALSE);
+      }
+    },
+  );
+
+  it("exposes readModels in NO_INVOICE_PERMISSIONS and PERMISSION_SELECT", () => {
+    expect(NO_INVOICE_PERMISSIONS.readModels).toBe(false);
+    expect(PERMISSION_SELECT.readModels).toBe(true);
+    expect(permissionsOf({ ...ALL_FALSE, readModels: true }).readModels).toBe(
+      true,
+    );
   });
 });
 

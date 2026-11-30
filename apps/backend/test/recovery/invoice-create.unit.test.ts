@@ -33,6 +33,7 @@ const FLAGS = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 /**

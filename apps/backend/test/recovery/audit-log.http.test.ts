@@ -59,6 +59,7 @@ const permissions = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 function appWith(overrides: {

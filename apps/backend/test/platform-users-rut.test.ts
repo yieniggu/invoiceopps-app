@@ -116,6 +116,7 @@ describe("RV-081 POST /organizations/{organizationId}/users RUT contract", () =>
         deleteOwnInvoices: false,
         deleteOthersInvoices: false,
         deployModels: false,
+        readModels: false,
       },
     });
     expect(typeof response.body.temporaryPassword).toBe("string");

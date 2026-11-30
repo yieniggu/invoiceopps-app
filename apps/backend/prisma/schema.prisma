@@ -153,8 +153,10 @@ model OrganizationMembership {
   createInvoices       Boolean           @default(false)
   deleteOwnInvoices    Boolean           @default(false)
   deleteOthersInvoices Boolean           @default(false)
-  // MLOPS-05: may deploy registered models and toggle inference in scope.
+  // MLOPS-05: WRITE access to models (deploy, toggle inference, log to MLflow).
   deployModels         Boolean           @default(false)
+  // MLOPS-08: READ access to models; the effective read also covers deployModels.
+  readModels           Boolean           @default(false)
   user                 User              @relation(fields: [userId], references: [id])
   organization         Organization      @relation(fields: [organizationId], references: [id])
   groupMemberships     GroupMembership[]
@@ -190,6 +192,7 @@ model GroupMembership {
   deleteOwnInvoices      Boolean                @default(false)
   deleteOthersInvoices   Boolean                @default(false)
   deployModels           Boolean                @default(false)
+  readModels             Boolean                @default(false)
   group                  Group                  @relation(fields: [groupId, organizationId], references: [id, organizationId])
   user                   User                   @relation(fields: [userId], references: [id])
   organizationMembership OrganizationMembership @relation(fields: [userId, organizationId], references: [userId, organizationId])
@@ -492,6 +495,7 @@ model PlatformAdministrativeAuditEvent {
   deleteOwnInvoices    Boolean?
   deleteOthersInvoices Boolean?
   deployModels         Boolean?
+  readModels           Boolean?
   // ORGANIZATION_UPDATED events only: the old and new value of mlEnabled when
   // the update changed it (null otherwise).
   mlEnabledFrom        Boolean?

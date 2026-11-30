@@ -61,6 +61,14 @@ export const ApiTokenSchema = z
     organizationId: z.uuid(),
     groupId: z.uuid().nullable(),
     scopes: z.array(scope),
+    unusableScopes: z.array(scope).meta({
+      description:
+        "Stored MLflow scopes the owner's current permissions no longer allow (a lost write permission drops mlflow:write, a lost read permission drops both). Always empty for revoked or expired tokens and for newly issued ones. The token never gains scopes: this only explains the introspection result.",
+    }),
+    limitedByPermissions: z.boolean().meta({
+      description:
+        "True when unusableScopes is not empty: the token is live but limited (or inactive in MLflow) by the owner's current permissions.",
+    }),
     createdAt: z.iso.datetime(),
     expiresAt: z.iso.datetime(),
     revokedAt: z.iso.datetime().nullable(),
