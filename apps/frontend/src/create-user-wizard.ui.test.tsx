@@ -255,7 +255,7 @@ describe("platform create-user wizard", () => {
         screen.getByRole("group", {
           name: "Permisos en la organización «Academia Norte» — Diego Rojas",
         }),
-      ).getByRole("button", { name: "Desplegar modelos" }),
+      ).getByRole("button", { name: "Escribir y desplegar modelos" }),
     );
     await toStep3();
     await addGroup("Academia Norte", "00000000-0000-4000-a000-000000000097");
@@ -264,12 +264,14 @@ describe("platform create-user wizard", () => {
       .getByText(/En la organización:/)
       .closest("li") as HTMLElement;
     expect(
-      within(organization).getAllByRole("img", { name: "Despliega modelos" }),
+      within(organization).getAllByRole("img", {
+        name: "Escribe y despliega modelos",
+      }),
     ).toHaveLength(1);
     // The group got nothing: its line carries no indicator.
     const group = screen.getByText(/^Grupo Contabilidad:/);
     expect(
-      within(group).queryByRole("img", { name: "Despliega modelos" }),
+      within(group).queryByRole("img", { name: "Escribe y despliega modelos" }),
     ).toBeNull();
   });
 

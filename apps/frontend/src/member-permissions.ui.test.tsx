@@ -176,9 +176,9 @@ describe("MemberPermissionsEditor, draft mode", () => {
     );
     const group = screen.getByRole("group");
     const controls = within(group).getAllByRole("button");
-    // Five toggles (four invoice flags and «Desplegar modelos») plus
-    // "Marcar todos" and "Desmarcar todos".
-    expect(controls).toHaveLength(7);
+    // Six toggles (four invoice flags, «Ver modelos» and «Escribir y
+    // desplegar modelos») plus "Marcar todos" and "Desmarcar todos".
+    expect(controls).toHaveLength(8);
     for (const control of controls) {
       expect(control.getAttribute("aria-disabled")).toBe("true");
       expect(control.matches(":disabled")).toBe(false);

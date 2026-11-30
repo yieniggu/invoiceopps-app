@@ -21,7 +21,7 @@ interface BulkPerson {
 }
 
 /**
- * Sets the same four flags on several people at once. The draft only holds
+ * Sets the same flags on several people at once. The draft only holds
  * what the person edited; until then the editor shows what everybody shares.
  */
 export function BulkPermissionsForm({
@@ -45,8 +45,11 @@ export function BulkPermissionsForm({
 }) {
   const titleId = useId();
   const [draft, setDraft] = useState<InvoicePermissions>();
-  // `deployModels` travels only if the admin touched its toggle (CR-590).
-  const [deployTouched, setDeployTouched] = useState(false);
+  // Each models flag travels only if the admin touched its toggle (CR-590).
+  const [touched, setTouched] = useState({
+    deployModels: false,
+    readModels: false,
+  });
   // The editor starts from the flags everybody shares, or none when they differ.
   const first = people[0];
   const uniform = first
@@ -54,16 +57,25 @@ export function BulkPermissionsForm({
     : true;
   const value =
     draft ?? (first && uniform ? first.permissions : NO_PERMISSIONS);
+  // Applying is meaningful only after a change. With mixed permissions any
+  // edit counts: the shown baseline is not what everybody holds.
+  const changed =
+    draft !== undefined &&
+    (!uniform || !first || !samePermissions(draft, first.permissions));
   const count = people.length;
   const tooMany = count > MAX_BULK_MEMBERS;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isPending || count === 0 || tooMany) return;
-    const { deployModels, ...invoiceFlags } = value;
+    if (isPending || count === 0 || tooMany || !changed) return;
+    const { deployModels, readModels, ...invoiceFlags } = value;
     onApply(
       people.map(({ id }) => id),
-      deployTouched ? { ...invoiceFlags, deployModels } : invoiceFlags,
+      {
+        ...invoiceFlags,
+        ...(touched.deployModels ? { deployModels } : {}),
+        ...(touched.readModels ? { readModels } : {}),
+      },
     );
   };
 
@@ -87,7 +99,8 @@ export function BulkPermissionsForm({
       {!uniform ? (
         <p className="muted">
           Las personas seleccionadas tienen permisos distintos. Lo que elijas
-          reemplazará los de todas.
+          reemplazará los de todas. Los permisos de facturas que no cambies se
+          aplicarán con el valor que ves (desactivados).
         </p>
       ) : null}
       <MemberPermissionsEditor
@@ -98,7 +111,12 @@ export function BulkPermissionsForm({
         scopeName={scopeName}
         value={value}
         onChange={(next) => {
-          if (next.deployModels !== value.deployModels) setDeployTouched(true);
+          setTouched((current) => ({
+            deployModels:
+              current.deployModels || next.deployModels !== value.deployModels,
+            readModels:
+              current.readModels || next.readModels !== value.readModels,
+          }));
           setDraft(next);
         }}
         disabled={isPending}
@@ -118,7 +136,7 @@ export function BulkPermissionsForm({
       ) : null}
       <PendingButton
         type="submit"
-        disabled={isPending || count === 0 || tooMany}
+        disabled={isPending || count === 0 || tooMany || !changed}
         pending={isPending}
         announce={{ pending: "Aplicando permisos" }}
       >

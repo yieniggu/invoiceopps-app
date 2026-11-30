@@ -1,32 +1,55 @@
-import { Boxes } from "lucide-react";
+import { Boxes, Eye } from "lucide-react";
 
 import { permissionRatio, type InvoicePermissions } from "../types";
 
-/**
- * «Despliega modelos» as an icon with an accessible name, shown next to a
- * permission summary when the flag is on. The invoice ratio ("2 de 4") covers
- * the four invoice flags only, so without this the model flag would be
- * invisible in every summary.
- */
-export function DeployModelsIndicator({
+/** «Ve modelos»: the READ flag as an icon with an accessible name. */
+export function ReadModelsIndicator({
   permissions,
 }: {
-  permissions: Pick<InvoicePermissions, "deployModels">;
+  permissions: Pick<InvoicePermissions, "readModels">;
 }) {
-  if (!permissions.deployModels) return null;
+  if (!permissions.readModels) return null;
   return (
     <span
       className="status-icon"
       role="img"
-      aria-label="Despliega modelos"
-      title="Despliega modelos"
+      aria-label="Ve modelos"
+      title="Ve modelos"
     >
-      <Boxes aria-hidden="true" focusable="false" size={16} />
+      <Eye aria-hidden="true" focusable="false" size={16} />
     </span>
   );
 }
 
-/** "2 de 4 permisos" plus the «Despliega modelos» indicator when it applies. */
+/**
+ * «Ve modelos» and «Escribe y despliega modelos» as icons with accessible names, shown
+ * next to a permission summary when each flag is on. The invoice ratio
+ * ("2 de 4") covers the four invoice flags only, so without these the models
+ * flags would be invisible in every summary.
+ */
+export function DeployModelsIndicator({
+  permissions,
+}: {
+  permissions: Pick<InvoicePermissions, "deployModels" | "readModels">;
+}) {
+  return (
+    <>
+      <ReadModelsIndicator permissions={permissions} />
+      {permissions.deployModels ? (
+        <span
+          className="status-icon"
+          role="img"
+          aria-label="Escribe y despliega modelos"
+          title="Escribe y despliega modelos"
+        >
+          <Boxes aria-hidden="true" focusable="false" size={16} />
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** "2 de 4 permisos" plus the models indicators when they apply. */
 export function PermissionRatio({
   permissions,
 }: {

@@ -1,6 +1,9 @@
 /**
- * The independent flags a person holds at one level: four invoice flags and
- * `deployModels` (MLOPS-05, deploy registered models). None implies another.
+ * The flags a person holds at one level: four invoice flags plus the two
+ * models flags (MLOPS-08). `deployModels` is the models WRITE flag (deploy,
+ * toggle inference, log to MLflow) and `readModels` the READ flag. None
+ * implies another in what is stored; in the *effective* flags the API sends,
+ * `readModels` is also true whenever `deployModels` is.
  */
 export interface InvoicePermissions {
   readInvoices: boolean;
@@ -8,6 +11,7 @@ export interface InvoicePermissions {
   deleteOwnInvoices: boolean;
   deleteOthersInvoices: boolean;
   deployModels: boolean;
+  readModels: boolean;
 }
 
 /** The four invoice flags: what the "n de 4" summary and "Marcar todos" cover. */
@@ -20,19 +24,26 @@ export const PERMISSION_LABELS: ReadonlyArray<
   ["deleteOthersInvoices", "Eliminar facturas de otros"],
 ];
 
-/** The model flag: shown as its own toggle, outside the invoice summary. */
-export const MODEL_PERMISSION_LABEL: readonly [
-  keyof InvoicePermissions,
-  string,
-] = ["deployModels", "Desplegar modelos"];
+/**
+ * The two models flags: shown as their own toggles, outside the invoice
+ * summary, read first.
+ */
+export const MODEL_PERMISSION_LABELS: ReadonlyArray<
+  readonly [keyof InvoicePermissions, string]
+> = [
+  ["readModels", "Ver modelos"],
+  ["deployModels", "Escribir y desplegar modelos"],
+];
+
+export type ModelFlag = "readModels" | "deployModels";
 
 /**
- * What a bulk PUT carries: the four invoice flags always, and `deployModels`
- * only when the admin touched that toggle (the backend keeps each member's own
+ * What a bulk PUT carries: the four invoice flags always, and each models flag
+ * only when the admin touched its toggle (the backend keeps each member's own
  * value when it is omitted, CR-590).
  */
-export type BulkPermissions = Omit<InvoicePermissions, "deployModels"> &
-  Partial<Pick<InvoicePermissions, "deployModels">>;
+export type BulkPermissions = Omit<InvoicePermissions, ModelFlag> &
+  Partial<Pick<InvoicePermissions, ModelFlag>>;
 
 export const NO_PERMISSIONS: InvoicePermissions = {
   readInvoices: false,
@@ -40,12 +51,13 @@ export const NO_PERMISSIONS: InvoicePermissions = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 /**
- * Sets the four invoice flags together and leaves `deployModels` as it is:
- * deploying models is a separate decision, never implied nor undone by the
- * «Marcar todos» / «Desmarcar todos» buttons.
+ * Sets the four invoice flags together and leaves the models flags as they
+ * are: reading or writing models is a separate decision, never implied nor
+ * undone by the «Marcar todos» / «Desmarcar todos» buttons.
  */
 export const withInvoiceFlags = (
   permissions: InvoicePermissions,
@@ -70,7 +82,7 @@ export const samePermissions = (
   left: InvoicePermissions,
   right: InvoicePermissions,
 ) =>
-  [...PERMISSION_LABELS, MODEL_PERMISSION_LABEL].every(
+  [...PERMISSION_LABELS, ...MODEL_PERMISSION_LABELS].every(
     ([flag]) => left[flag] === right[flag],
   );
 

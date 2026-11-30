@@ -44,8 +44,21 @@ export function ApiTokenTable({
       header: "Estado",
       cell: (token) => {
         const status = tokenStatus(token, now);
+        const limited =
+          status === "Activo" &&
+          token.limitedByPermissions === true &&
+          (token.unusableScopes?.length ?? 0) > 0;
+        const reason = `Tus permisos actuales no permiten usar: ${scopesText(token.unusableScopes ?? [])}.`;
         return (
-          <span className={`status-badge ${TONES[status]}`}>{status}</span>
+          <>
+            <span className={`status-badge ${TONES[status]}`}>{status}</span>
+            {limited ? (
+              <span className="status-badge is-pending" title={reason}>
+                Limitado por permisos
+                <span className="visually-hidden">. {reason}</span>
+              </span>
+            ) : null}
+          </>
         );
       },
     },

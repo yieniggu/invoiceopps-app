@@ -24,6 +24,8 @@ import {
 import type { Deployment, DeploymentList, ModelCatalog } from "./types";
 
 const DEPLOY = { ...NO_PERMISSIONS, deployModels: true };
+// A reader (MLOPS-08): sees the Models section but cannot write.
+const READER = { ...NO_PERMISSIONS, readModels: true };
 const NORTE_ON = { ...norte, mlEnabled: true };
 const MODELS = "/api/v1/models";
 const DEPLOYMENTS = "/api/v1/deployments";
@@ -31,6 +33,8 @@ const DEPLOYMENTS = "/api/v1/deployments";
 const profile = (
   options: {
     deploy?: boolean;
+    /** Read without write; `false` with `deploy: false` leaves no models flag. */
+    read?: boolean;
     enabled?: boolean;
     groups?: boolean;
     groupDeploy?: boolean;
@@ -38,19 +42,22 @@ const profile = (
 ) => {
   const {
     deploy = true,
+    read = true,
     enabled = true,
     groups = false,
     groupDeploy = false,
   } = options;
+  const level = (write: boolean) =>
+    write ? DEPLOY : read ? READER : NO_PERMISSIONS;
   return profileFixture({
     memberships: [
       membership(enabled ? NORTE_ON : norte, "USER", {
-        permissions: deploy ? DEPLOY : NO_PERMISSIONS,
+        permissions: level(deploy),
         groups: groups
           ? [
               {
                 group: contabilidad,
-                effective: groupDeploy ? DEPLOY : NO_PERMISSIONS,
+                effective: level(groupDeploy),
               },
             ]
           : [],
@@ -129,6 +136,8 @@ const list = (
 
 interface Options {
   profile?: () => Record<string, unknown>;
+  /** Groups the organization lists (the profile only lists member groups). */
+  orgGroups?: Array<Record<string, unknown>>;
   models?: () => Response | Promise<Response>;
   deployments?: () => Response | Promise<Response>;
   post?: (request: RecordedRequest) => Response | Promise<Response>;
@@ -144,6 +153,11 @@ function setup(options: Options = {}) {
     "GET /api/v1/auth/profile": () =>
       jsonResponse({ profile: (options.profile ?? profile)() }),
     "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+    // The groups of the organization, for the context selector (org read).
+    [`GET /api/v1/organizations/${norte.id}/groups`]: () =>
+      jsonResponse({ groups: options.orgGroups ?? [] }),
+    [`GET /api/v1/organizations/${sur.id}/groups`]: () =>
+      jsonResponse({ groups: [] }),
     [`GET ${MODELS}`]: options.models ?? (() => jsonResponse(catalog())),
     [`GET ${DEPLOYMENTS}`]:
       options.deployments ?? (() => jsonResponse(list(state.deployments))),
@@ -208,6 +222,19 @@ describe("MLOPS-05 section visibility", () => {
     expect(screen.queryByRole("link", { name: "Modelos" })).toBeNull();
   });
 
+  it("hides the entry from a member without any models flag, even with the organization enabled (MLOPS-08 AC-09)", async () => {
+    setup({ profile: () => profile({ deploy: false, read: false }) });
+    renderApp({ route: "/models" });
+    await screen.findByRole("heading", { name: "Página no encontrada" });
+    expect(screen.queryByRole("link", { name: "Modelos" })).toBeNull();
+  });
+
+  it("offers «Modelos» to a reader without write access (MLOPS-08 AC-09)", async () => {
+    setup({ profile: () => profile({ deploy: false }) });
+    renderApp({ route: "/dashboard" });
+    expect(await screen.findByRole("link", { name: "Modelos" })).toBeTruthy();
+  });
+
   it("offers «Modelos» in the navigation when an organization turned it on", async () => {
     setup();
     renderApp({ route: "/dashboard" });
@@ -248,7 +275,9 @@ describe("MLOPS-05 models and deployments", () => {
     expect(screen.queryByRole("button", { name: /^Quitar/ })).toBeNull();
     const toggle = screen.getByRole("switch", { name: /versión 2/ });
     expect(toggle.getAttribute("aria-disabled")).toBe("true");
-    expect(toggle.getAttribute("title")).toMatch(/Desplegar modelos/);
+    expect(toggle.getAttribute("title")).toMatch(
+      /Escribir y desplegar modelos/,
+    );
   });
 
   it("deploys a passing version and shows the result", async () => {
@@ -633,6 +662,53 @@ describe("MLOPS-05 states and failures", () => {
     expect(asked.includes(norte.id) || transport.unexpected.length > 0).toBe(
       false,
     );
+  });
+
+  it("offers a group reachable only through the organization read flag (CR-003)", async () => {
+    setup({
+      profile: () => profile({ deploy: false, read: true, groups: false }),
+      orgGroups: [
+        { ...contabilidad, organizationId: norte.id, memberCount: 0 },
+      ],
+    });
+    await open();
+    const select = await screen.findByLabelText("Contexto");
+    expect(
+      [...select.querySelectorAll("option")].map(
+        (option) => option.textContent,
+      ),
+    ).toEqual([
+      "Organización · Academia Norte",
+      `Grupo ${contabilidad.name} · Academia Norte`,
+    ]);
+    // The organization flag is read-only, so the group is read-only too.
+    fireEvent.change(select, {
+      target: { value: `group:${norte.id}:${contabilidad.id}` },
+    });
+    await screen.findByText(/invoice-risk · versión 2/);
+    expect(screen.queryByRole("button", { name: /^Desplegar/ })).toBeNull();
+  });
+
+  it("does not list the organization's groups for a person without organization read (CR-003)", async () => {
+    const { transport } = setup({
+      profile: () =>
+        profile({
+          deploy: false,
+          read: false,
+          groups: true,
+          groupDeploy: true,
+        }),
+      orgGroups: [{ id: uuid(555), name: "Ajeno" }],
+    });
+    await open();
+    // Only the member group (its own flag grants read): a single context.
+    expect(
+      await screen.findByText(`Grupo ${contabilidad.name} · Academia Norte`),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Contexto")).toBeNull();
+    expect(
+      transport.calls(`GET /api/v1/organizations/${norte.id}/groups`),
+    ).toHaveLength(0);
   });
 
   it("lists only the contexts of organizations that have it on", async () => {

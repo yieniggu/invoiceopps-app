@@ -30,8 +30,8 @@ import {
   useRemoveDeployment,
   useSetInference,
 } from "../hooks/useModels";
+import { useModelsContextOptions } from "../hooks/useModelsContextOptions";
 import {
-  modelsContextOptions,
   selectedModelsContext,
   type ModelsContextOption,
 } from "../modelsContexts";
@@ -46,7 +46,7 @@ import type { Deployment } from "../types";
  */
 export function ModelsScreen({ profile }: { profile: Profile }) {
   const [params, setParams] = useSearchParams();
-  const options = modelsContextOptions(profile);
+  const options = useModelsContextOptions(profile);
   const selected = selectedModelsContext(options, params);
   if (!selected) return <NotFoundScreen />;
   return (

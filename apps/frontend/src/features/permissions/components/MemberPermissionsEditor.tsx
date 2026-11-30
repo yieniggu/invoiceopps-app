@@ -9,7 +9,7 @@ import {
   type PermissionsTarget,
 } from "../hooks/useSavePermissions";
 import {
-  MODEL_PERMISSION_LABEL,
+  MODEL_PERMISSION_LABELS,
   withInvoiceFlags,
   PERMISSION_LABELS,
   samePermissions,
@@ -33,31 +33,48 @@ function PermissionToggle({
   on,
   locked,
   onToggle,
+  helper,
 }: {
   label: string;
   on: boolean;
   locked: boolean;
   onToggle: () => void;
+  /** Implied by another flag: shown on and locked, with the reason below. */
+  helper?: string;
 }) {
   const Icon = on ? Minus : Plus;
+  const helperId = useId();
+  const implied = helper !== undefined;
+  const lock = locked || implied;
   return (
-    <button
-      type="button"
-      className={`permission-toggle${on ? " is-on" : ""}`}
-      aria-pressed={on}
-      aria-disabled={locked || undefined}
-      onClick={() => {
-        if (!locked) onToggle();
-      }}
-    >
-      <Icon aria-hidden="true" focusable="false" size={18} />
-      <span className="permission-toggle-label">{label}</span>
-    </button>
+    <div className="permission-toggle-item">
+      <button
+        type="button"
+        className={`permission-toggle${on ? " is-on" : ""}`}
+        aria-pressed={on}
+        aria-disabled={lock || undefined}
+        aria-describedby={implied ? helperId : undefined}
+        onClick={() => {
+          if (!lock) onToggle();
+        }}
+      >
+        <Icon aria-hidden="true" focusable="false" size={18} />
+        <span className="permission-toggle-label">{label}</span>
+      </button>
+      {implied ? (
+        <span id={helperId} className="muted">
+          {helper}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
+/** Why «Ver modelos» is locked on while «Escribir y desplegar modelos» is on. */
+export const READ_IMPLIED_BY_WRITE = "Incluido en Escribir y desplegar modelos";
+
 /**
- * The independent flags at one level (four invoice flags and the model flag). This is the controlled "draft"
+ * The independent flags at one level (four invoice flags and the two models flags). This is the controlled "draft"
  * mode: no network, the parent owns the value (forms that create things).
  * `SavedMemberPermissionsEditor` adds the save flow for existing members.
  * With `collapsible` the editor folds behind a chevron and shows "n de 4
@@ -126,14 +143,21 @@ export function MemberPermissionsEditor({
             onToggle={() => onChange({ ...value, [flag]: !value[flag] })}
           />
         ))}
-        <PermissionToggle
-          label={MODEL_PERMISSION_LABEL[1]}
-          on={value.deployModels}
-          locked={disabled}
-          onToggle={() =>
-            onChange({ ...value, deployModels: !value.deployModels })
-          }
-        />
+        {MODEL_PERMISSION_LABELS.map(([flag, label]) => {
+          // Write implies read: with write on, the read toggle has no effect,
+          // so it shows as on and locked. The stored value is not touched.
+          const implied = flag === "readModels" && value.deployModels;
+          return (
+            <PermissionToggle
+              key={flag}
+              label={label}
+              on={value[flag] || implied}
+              locked={disabled}
+              helper={implied ? READ_IMPLIED_BY_WRITE : undefined}
+              onToggle={() => onChange({ ...value, [flag]: !value[flag] })}
+            />
+          );
+        })}
       </div>
     </>
   );

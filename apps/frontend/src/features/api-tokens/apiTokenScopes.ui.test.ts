@@ -27,10 +27,12 @@ const flags = (...on: Array<keyof typeof NO_PERMISSIONS>) => ({
   ...Object.fromEntries(on.map((flag) => [flag, true])),
 });
 
+// Models flags (MLOPS-08): `deployModels` is write (and implies read in the
+// effective flags the API sends), `readModels` is read only.
 const profile = profileFixture({
   memberships: [
     membership(norte, "USER", {
-      permissions: flags("readInvoices", "createInvoices"),
+      permissions: flags("readInvoices", "createInvoices", "deployModels"),
       groups: [
         {
           group: contabilidad,
@@ -39,7 +41,12 @@ const profile = profileFixture({
       ],
     }),
     membership(sur, "USER", {
-      groups: [{ group: compras, effective: flags("readInvoices") }],
+      groups: [
+        {
+          group: compras,
+          effective: flags("readInvoices", "readModels"),
+        },
+      ],
     }),
   ],
 }) as unknown as Profile;
@@ -60,7 +67,6 @@ describe("tokenScopeOptions", () => {
       [norte.name, "Toda la organización", null],
       [norte.name, "Contabilidad", contabilidad.id],
       [norte.name, "Finanzas", finanzas.id],
-      [sur.name, "Toda la organización", null],
       [sur.name, "Compras", compras.id],
     ]);
   });
@@ -91,13 +97,16 @@ describe("tokenScopeOptions", () => {
       "mlflow:write",
     ]);
     // Finanzas is only reachable through the organization flags and the
-    // person is not a member of it: no MLflow scopes.
-    expect(byGroup(finanzas.id)).toEqual(["invoices:read", "invoices:create"]);
-    expect(byGroup(compras.id)).toEqual([
+    // person is not a member of it: the organization models flags still
+    // cascade to it (MLOPS-08).
+    expect(byGroup(finanzas.id)).toEqual([
       "invoices:read",
+      "invoices:create",
       "mlflow:read",
       "mlflow:write",
     ]);
+    // Compras: a group read flag grants read only, never write.
+    expect(byGroup(compras.id)).toEqual(["invoices:read", "mlflow:read"]);
   });
 
   it("offers no MLflow scope while the organization has Models off (CR-577)", () => {
@@ -105,8 +114,13 @@ describe("tokenScopeOptions", () => {
     const mixed = profileFixture({
       memberships: [
         membership(off, "USER", {
-          permissions: flags("readInvoices"),
-          groups: [{ group: contabilidad, effective: flags("readInvoices") }],
+          permissions: flags("readInvoices", "deployModels"),
+          groups: [
+            {
+              group: contabilidad,
+              effective: flags("readInvoices", "deployModels", "readModels"),
+            },
+          ],
         }),
       ],
     }) as unknown as Profile;
@@ -132,22 +146,53 @@ describe("tokenScopeOptions", () => {
     expect(tokenScopeOptions(none)).toEqual([]);
   });
 
-  it("offers only the MLflow scopes to a member without invoice permissions", () => {
-    const none = profileFixture({
+  it("offers MLflow scopes by models flag, not by role or invoice flags (MLOPS-08 AC-09)", () => {
+    const options = (permissions: typeof NO_PERMISSIONS) =>
+      tokenScopeOptions(
+        profileFixture({
+          memberships: [
+            membership(norte, "ADMIN", {
+              permissions,
+              groups: [{ group: contabilidad, effective: permissions }],
+            }),
+          ],
+        }) as unknown as Profile,
+        new Map([[norte.id, [finanzas]]]),
+      ).map(({ groupId, allowed }) => [groupId, allowed]);
+
+    // An ADMIN with no flag gets nothing.
+    expect(options(NO_PERMISSIONS)).toEqual([]);
+    // Read: only mlflow:read, in the organization and in every group.
+    expect(options(flags("readModels"))).toEqual([
+      [null, ["mlflow:read"]],
+      [contabilidad.id, ["mlflow:read"]],
+      [finanzas.id, ["mlflow:read"]],
+    ]);
+    // Write alone already implies read.
+    expect(options(flags("deployModels"))).toEqual([
+      [null, ["mlflow:read", "mlflow:write"]],
+      [contabilidad.id, ["mlflow:read", "mlflow:write"]],
+      [finanzas.id, ["mlflow:read", "mlflow:write"]],
+    ]);
+  });
+
+  it("offers a group-only models flag in that group alone, not in the organization (MLOPS-08 AC-03)", () => {
+    const grouped = profileFixture({
       memberships: [
-        membership(norte, "ADMIN", {
-          groups: [{ group: contabilidad, effective: NO_PERMISSIONS }],
+        membership(norte, "USER", {
+          groups: [
+            { group: contabilidad, effective: flags("readModels") },
+            { group: compras, effective: NO_PERMISSIONS },
+          ],
         }),
       ],
     }) as unknown as Profile;
     expect(
-      tokenScopeOptions(none, new Map([[norte.id, [finanzas]]])).map(
-        ({ groupId, allowed }) => [groupId, allowed],
-      ),
-    ).toEqual([
-      [null, ["mlflow:read", "mlflow:write"]],
-      [contabilidad.id, ["mlflow:read", "mlflow:write"]],
-    ]);
+      tokenScopeOptions(grouped).map(({ groupId, allowed }) => [
+        groupId,
+        allowed,
+      ]),
+    ).toEqual([[contabilidad.id, ["mlflow:read"]]]);
   });
 });
 

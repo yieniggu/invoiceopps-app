@@ -307,8 +307,10 @@ describe("bulk permission screens read at most 201 ids from the URL", () => {
     const apply = (await screen.findByText("Aplicar a 200 miembros")).closest(
       "button",
     ) as HTMLButtonElement;
-    expect(apply.disabled).toBe(false);
+    // Nothing to apply until the admin changes something (CR-010).
+    expect(apply.disabled).toBe(true);
     fireEvent.click(byText("Leer facturas"));
+    expect(apply.disabled).toBe(false);
     fireEvent.click(apply);
     await waitFor(() => expect(transport.calls(PUT)).toHaveLength(1));
     expect(

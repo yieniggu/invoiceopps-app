@@ -1097,6 +1097,12 @@ input.secret-value {
   gap: 0.5rem;
 }
 
+.permission-toggle-item {
+  display: grid;
+  gap: 0.25rem;
+  align-content: start;
+}
+
 .permission-body[hidden] {
   display: none;
 }

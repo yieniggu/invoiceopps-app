@@ -338,6 +338,7 @@ describe("FULLAPP12 authorized findings", () => {
             deleteOwnInvoices: false,
             deleteOthersInvoices: false,
             deployModels: false,
+            readModels: false,
           },
         }),
       ],

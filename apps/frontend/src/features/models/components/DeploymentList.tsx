@@ -91,7 +91,9 @@ export function DeploymentList({
             pending={pending}
             locked={!canDeploy || busy}
             title={
-              canDeploy ? undefined : "Requiere el permiso «Desplegar modelos»"
+              canDeploy
+                ? undefined
+                : "Requiere el permiso «Escribir y desplegar modelos»"
             }
             onToggle={() => onToggle(deployment, !deployment.inferenceEnabled)}
           />

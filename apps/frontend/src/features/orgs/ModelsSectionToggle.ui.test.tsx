@@ -14,6 +14,7 @@ import {
   jsonResponse,
   membership,
   mockTransport,
+  NO_PERMISSIONS,
   profileFixture,
 } from "../../test/transport";
 
@@ -29,7 +30,10 @@ function setup(role: "ADMIN" | "USER", mlEnabled: boolean) {
       jsonResponse({
         profile: profileFixture({
           memberships: [
-            membership({ ...norte, mlEnabled: state.mlEnabled }, role),
+            membership({ ...norte, mlEnabled: state.mlEnabled }, role, {
+              // The section is offered to people with a models flag (MLOPS-08).
+              permissions: { ...NO_PERMISSIONS, readModels: true },
+            }),
           ],
         }),
       }),

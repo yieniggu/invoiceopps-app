@@ -16,6 +16,13 @@ export interface ApiToken {
   organizationId: string;
   groupId: string | null;
   scopes: ApiTokenScope[];
+  /**
+   * Stored MLflow scopes the owner's current permissions no longer allow
+   * (CR-009). The token never gains scopes: this only explains why it may be
+   * limited or inactive in MLflow.
+   */
+  unusableScopes?: ApiTokenScope[];
+  limitedByPermissions?: boolean;
   createdAt: string;
   expiresAt: string;
   revokedAt: string | null;

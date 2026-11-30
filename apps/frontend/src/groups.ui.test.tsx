@@ -32,6 +32,7 @@ const none = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 const accounting = {
   id: "00000000-0000-4000-a000-000000000097",
@@ -582,6 +583,7 @@ describe("group member permissions editor (v2)", () => {
         deleteOwnInvoices: true,
         deleteOthersInvoices: false,
         deployModels: false,
+        readModels: false,
       },
     });
     await waitFor(() =>
@@ -911,14 +913,23 @@ describe("adding members to a group", () => {
     const card = screen.getByRole("region", { name: "Ada Lovelace" });
     fireEvent.click(within(card).getByRole("button", { name: "Ada Lovelace" }));
     expect(
-      within(card).queryByRole("img", { name: "Despliega modelos" }),
+      within(card).queryByRole("img", { name: "Escribe y despliega modelos" }),
     ).toBeNull();
+    expect(within(card).queryByRole("img", { name: "Ve modelos" })).toBeNull();
+    // Read first: once write is on, the read toggle is locked as implied.
+    fireEvent.click(within(card).getByRole("button", { name: "Ver modelos" }));
     fireEvent.click(
-      within(card).getByRole("button", { name: "Desplegar modelos" }),
+      within(card).getByRole("button", {
+        name: "Escribir y desplegar modelos",
+      }),
     );
-    // Folded summary and the live line both carry it.
+    // Folded summary and the live line both carry them.
     expect(
-      within(card).getAllByRole("img", { name: "Despliega modelos" }).length,
+      within(card).getAllByRole("img", { name: "Escribe y despliega modelos" })
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(card).getAllByRole("img", { name: "Ve modelos" }).length,
     ).toBeGreaterThan(0);
   });
 
@@ -1205,7 +1216,7 @@ describe("adding members to a group", () => {
 
 describe("«Despliega modelos» in permission summaries (CR-566)", () => {
   const indicator = (within_: HTMLElement) =>
-    within(within_).queryByRole("img", { name: "Despliega modelos" });
+    within(within_).queryByRole("img", { name: "Escribe y despliega modelos" });
 
   it("marks my group in the group list when I may deploy there (GroupRow)", async () => {
     const member = profileFixture({
@@ -1237,6 +1248,36 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
     expect(indicator(row)).toBeTruthy();
   });
 
+  it("marks my group in the group list when I may read models there (GroupRow)", async () => {
+    const member = profileFixture({
+      memberships: [
+        membership(north, "USER", {
+          groups: [
+            {
+              group: {
+                id: "00000000-0000-4000-a000-000000000098",
+                name: "Ventas",
+              },
+              effective: { ...none, readInvoices: true, readModels: true },
+            },
+          ],
+        }),
+      ],
+    });
+    mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: member }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: [sales] }),
+    });
+    renderApp({ route: "/groups" });
+    const row = (await screen.findByText("Ventas")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(within(row).getByRole("img", { name: "Ve modelos" })).toBeTruthy();
+    expect(indicator(row)).toBeNull();
+  });
+
   it("shows no indicator in the group list without the flag", async () => {
     const member = profileFixture({
       memberships: [
@@ -1261,7 +1302,10 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
     });
     renderApp({ route: "/groups" });
     await screen.findByText("Puede leer facturas");
-    expect(screen.queryByRole("img", { name: "Despliega modelos" })).toBeNull();
+    expect(
+      screen.queryByRole("img", { name: "Escribe y despliega modelos" }),
+    ).toBeNull();
+    expect(screen.queryByRole("img", { name: "Ve modelos" })).toBeNull();
   });
 
   it("marks the member rows of the group table that may deploy (GroupMembersScreen)", async () => {
@@ -1271,7 +1315,7 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
         jsonResponse(
           groupMembershipsPage([
             carlaInGroup({ ...none, readInvoices: true, deployModels: true }),
-            adaInGroup({ ...none, readInvoices: true }),
+            adaInGroup({ ...none, readInvoices: true, readModels: true }),
           ]),
         ),
     });
@@ -1286,5 +1330,6 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
     expect(indicator(carla)).toBeTruthy();
     expect(within(ada).getByText("1 de 4 permisos")).toBeTruthy();
     expect(indicator(ada)).toBeNull();
+    expect(within(ada).getByRole("img", { name: "Ve modelos" })).toBeTruthy();
   });
 });

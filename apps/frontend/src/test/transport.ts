@@ -225,6 +225,7 @@ export const ALL_PERMISSIONS = {
   deleteOwnInvoices: true,
   deleteOthersInvoices: true,
   deployModels: false,
+  readModels: false,
 };
 export const NO_PERMISSIONS = {
   readInvoices: false,
@@ -232,6 +233,7 @@ export const NO_PERMISSIONS = {
   deleteOwnInvoices: false,
   deleteOthersInvoices: false,
   deployModels: false,
+  readModels: false,
 };
 
 /** Spread into raw profile memberships that do not care about v2 flags. */

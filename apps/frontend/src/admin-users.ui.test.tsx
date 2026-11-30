@@ -1051,7 +1051,7 @@ describe("«Despliega modelos» in the admin user page (CR-566)", () => {
     const row = within(table).getByText("Usuario").closest("tr") as HTMLElement;
     // One for the organization flags and one for the group's.
     expect(
-      within(row).getAllByRole("img", { name: "Despliega modelos" }),
+      within(row).getAllByRole("img", { name: "Escribe y despliega modelos" }),
     ).toHaveLength(2);
     expect(within(row).getByText("2 de 4 permisos")).toBeTruthy();
     expect(row.textContent).toContain("Contabilidad (1 de 4");
@@ -1061,6 +1061,8 @@ describe("«Despliega modelos» in the admin user page (CR-566)", () => {
     mockTransport(adminRoutes(makeDb()));
     renderApp({ route: "/admin/users/00000000-0000-4000-8000-000000000002" });
     await screen.findByRole("heading", { level: 1, name: "Bruno Díaz" });
-    expect(screen.queryByRole("img", { name: "Despliega modelos" })).toBeNull();
+    expect(
+      screen.queryByRole("img", { name: "Escribe y despliega modelos" }),
+    ).toBeNull();
   });
 });

@@ -44,10 +44,13 @@ const expiryText = (instant: Date) =>
 const TOKENS = "/api/v1/api-tokens";
 const ORG_GROUPS = `GET /api/v1/organizations/${norte.id}/groups`;
 
+// The organization flags of the person: invoices plus the models WRITE flag
+// (MLOPS-08), which also implies read.
 const CREATE_READ = {
   ...NO_PERMISSIONS,
   readInvoices: true,
   createInvoices: true,
+  deployModels: true,
 };
 const GROUP_FLAGS = {
   ...NO_PERMISSIONS,
@@ -63,7 +66,9 @@ const me = () =>
         groups: [{ group: contabilidad, effective: GROUP_FLAGS }],
       }),
       membership({ ...sur, mlEnabled: true }, "USER", {
-        groups: [{ group: compras, effective: READ }],
+        // A group read flag only: read-only MLflow there, nothing in the
+        // organization.
+        groups: [{ group: compras, effective: { ...READ, readModels: true } }],
       }),
     ],
   });
@@ -74,6 +79,8 @@ interface Token {
   organizationId: string;
   groupId: string | null;
   scopes: string[];
+  unusableScopes?: string[];
+  limitedByPermissions?: boolean;
   createdAt: string;
   expiresAt: string;
   revokedAt: string | null;
@@ -239,11 +246,15 @@ describe("entry point (AC-12)", () => {
     expect(screen.queryByRole("button", { name: "Emitir token" })).toBeNull();
   });
 
-  it("lets a membership without invoice permissions emit MLflow tokens only", async () => {
+  it("lets a membership without invoice permissions emit MLflow tokens only, by models flag (MLOPS-08)", async () => {
     setup({
       profile: () =>
         profileFixture({
-          memberships: [membership({ ...norte, mlEnabled: true }, "ADMIN")],
+          memberships: [
+            membership({ ...norte, mlEnabled: true }, "ADMIN", {
+              permissions: { ...NO_PERMISSIONS, deployModels: true },
+            }),
+          ],
         }),
     });
     await open("/api-tokens");
@@ -256,6 +267,40 @@ describe("entry point (AC-12)", () => {
       "MLflow: leer experimentos y modelos",
       "MLflow: registrar experimentos y modelos",
     ]);
+  });
+
+  it("offers read-only MLflow to a reader and nothing to an ADMIN without models flags (MLOPS-08 AC-09)", async () => {
+    setup({
+      profile: () =>
+        profileFixture({
+          memberships: [
+            membership({ ...norte, mlEnabled: true }, "ADMIN", {
+              permissions: { ...NO_PERMISSIONS, readModels: true },
+            }),
+          ],
+        }),
+    });
+    await open("/api-tokens");
+    const dialog = await openForm();
+    expect(
+      within(dialog)
+        .getAllByRole("checkbox")
+        .map((box) => (box as HTMLInputElement).labels?.[0]?.textContent),
+    ).toEqual(["MLflow: leer experimentos y modelos"]);
+  });
+
+  it("offers no token issuance to an ADMIN without any models or invoice flag (MLOPS-08)", async () => {
+    setup({
+      profile: () =>
+        profileFixture({
+          memberships: [membership({ ...norte, mlEnabled: true }, "ADMIN")],
+        }),
+    });
+    await open("/api-tokens");
+    expect(
+      await screen.findByText(`No tienes tokens en ${norte.name}.`),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Emitir token" })).toBeNull();
   });
 
   it("restores the no-issuance state for a member without invoice permissions when the organization has Models off (CR-577)", async () => {
@@ -283,6 +328,46 @@ describe("entry point (AC-12)", () => {
 });
 
 describe("token list (AC-12)", () => {
+  it("flags a write-only token the owner's permissions now limit, naming the unusable scope (CR-009)", async () => {
+    setup({
+      tokens: [
+        token(1, {
+          name: "Notebook",
+          scopes: ["mlflow:write"],
+          unusableScopes: ["mlflow:write"],
+          limitedByPermissions: true,
+        }),
+        token(2, { name: "Sano", scopes: ["mlflow:read"] }),
+        token(3, {
+          name: "Revocado limitado",
+          scopes: ["mlflow:write"],
+          unusableScopes: ["mlflow:write"],
+          limitedByPermissions: true,
+          revokedAt: "2026-10-25T10:00:00.000Z",
+        }),
+      ],
+    });
+    await open();
+    const table = await screen.findByRole("table", { name: /Tokens de API/ });
+    const [limited, healthy, revoked] = within(table)
+      .getAllByRole("row")
+      .slice(1);
+    const badge = within(limited).getByText("Limitado por permisos");
+    expect(badge.getAttribute("title")).toBe(
+      "Tus permisos actuales no permiten usar: MLflow: registrar experimentos y modelos.",
+    );
+    // The reason is also text for assistive technology, not only a tooltip.
+    expect(limited.textContent).toContain(
+      "Tus permisos actuales no permiten usar: MLflow: registrar experimentos y modelos.",
+    );
+    // The stored scopes are shown as issued.
+    expect(limited.textContent).toContain(
+      "MLflow: registrar experimentos y modelos",
+    );
+    expect(within(healthy).queryByText("Limitado por permisos")).toBeNull();
+    expect(within(revoked).queryByText("Limitado por permisos")).toBeNull();
+  });
+
   it("shows own tokens with resolved scope names, permissions, dates and status", async () => {
     const now = Date.now();
     setup({
@@ -440,7 +525,7 @@ describe("emission form (AC-12)", () => {
       ),
     ).toEqual([
       ["Toda la organización", "Contabilidad", "Finanzas"],
-      ["Toda la organización", "Compras"],
+      ["Compras"],
     ]);
   });
 
@@ -486,7 +571,6 @@ describe("emission form (AC-12)", () => {
     expect(names()).toEqual([
       "Leer facturas",
       "MLflow: leer experimentos y modelos",
-      "MLflow: registrar experimentos y modelos",
     ]);
 
     fireEvent.change(select, {

@@ -341,6 +341,7 @@ describe("organization members with permissions (v2)", () => {
         deleteOwnInvoices: true,
         deleteOthersInvoices: false,
         deployModels: false,
+        readModels: false,
       },
     });
     await waitFor(() =>
@@ -417,7 +418,7 @@ describe("organization members with permissions (v2)", () => {
       within(draft)
         .getAllByRole("button", { pressed: false })
         .filter((button) => !/todos/.test(button.textContent ?? "")),
-    ).toHaveLength(5);
+    ).toHaveLength(6);
     fireEvent.change(screen.getByLabelText(/RUT de la persona/), {
       target: { value: "190347907" },
     });
@@ -542,6 +543,10 @@ describe("bulk organization permissions", () => {
       transport.calls(BULK_PUT)[0].body,
       "deployModels is not sent when its toggle was not touched (CR-590)",
     ).not.toHaveProperty("permissions.deployModels");
+    expect(
+      transport.calls(BULK_PUT)[0].body,
+      "readModels is not sent when its toggle was not touched (MLOPS-08)",
+    ).not.toHaveProperty("permissions.readModels");
     expect(window.location.pathname).toBe(
       "/organizations/00000000-0000-4000-9000-000000000001/members",
     );
@@ -549,6 +554,43 @@ describe("bulk organization permissions", () => {
     await waitFor(() =>
       expect(transport.calls("GET /api/v1/auth/profile").length).toBe(2),
     );
+  });
+
+  it("keeps Aplicar disabled until the admin changes something and explains mixed flags (CR-010)", async () => {
+    const transport = mockTransport({
+      ...routes(adminProfile),
+      [BULK_PUT]: () => jsonResponse({ memberships: [] }),
+    });
+    renderApp({
+      route:
+        "/organizations/00000000-0000-4000-9000-000000000001/members/permissions?userIds=00000000-0000-4000-8000-000000000003,00000000-0000-4000-8000-000000000001",
+    });
+    await screen.findByText("Carla Soto");
+    const apply = screen.getByRole("button", {
+      name: "Aplicar a 2 miembros",
+    }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(
+      screen.getByText(/se aplicarán con el valor que ves \(desactivados\)/),
+    ).toBeTruthy();
+    // A disabled form never reaches the API.
+    fireEvent.submit(apply.closest("form") as HTMLFormElement);
+    expect(transport.calls(BULK_PUT)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Leer facturas" }));
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+    await screen.findByText("Permisos actualizados para 2 miembros.");
+    // The API requires all four invoice flags: untouched ones travel as shown.
+    expect(
+      (transport.calls(BULK_PUT)[0].body as { permissions: unknown })
+        .permissions,
+    ).toEqual({
+      readInvoices: true,
+      createInvoices: false,
+      deleteOwnInvoices: false,
+      deleteOthersInvoices: false,
+    });
   });
 
   it("sends deployModels only when the admin touched that toggle, even if it ends up off (CR-590)", async () => {
@@ -563,7 +605,9 @@ describe("bulk organization permissions", () => {
     await screen.findByText("Carla Soto");
     fireEvent.click(screen.getByRole("button", { name: "Marcar todos" }));
     // «Marcar todos» never implies the model flag; now the admin decides it.
-    fireEvent.click(screen.getByRole("button", { name: "Desplegar modelos" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Escribir y desplegar modelos" }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Aplicar a 2 miembros" }),
     );
@@ -580,6 +624,52 @@ describe("bulk organization permissions", () => {
         deleteOthersInvoices: true,
         deployModels: true,
       },
+    });
+  });
+
+  it("sends readModels only when the admin touched «Ver modelos», even if it ends up off (MLOPS-08)", async () => {
+    const transport = mockTransport({
+      ...routes(adminProfile),
+      [BULK_PUT]: () => jsonResponse({ memberships: [] }),
+    });
+    renderApp({
+      route:
+        "/organizations/00000000-0000-4000-9000-000000000001/members/permissions?userIds=00000000-0000-4000-8000-000000000003,00000000-0000-4000-8000-000000000001",
+    });
+    await screen.findByText("Carla Soto");
+    fireEvent.click(screen.getByRole("button", { name: "Marcar todos" }));
+    // «Marcar todos» never touches the models flags; now the admin decides.
+    const toggle = screen.getByRole("button", { name: "Ver modelos" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Aplicar a 2 miembros" }),
+    );
+    await screen.findByText("Permisos actualizados para 2 miembros.");
+    const { permissions } = transport.calls(BULK_PUT)[0].body as {
+      permissions: Record<string, boolean>;
+    };
+    expect(permissions.readModels).toBe(false);
+    expect(permissions).not.toHaveProperty("deployModels");
+  });
+
+  it("sends readModels: true when «Ver modelos» is switched on (MLOPS-08)", async () => {
+    const transport = mockTransport({
+      ...routes(adminProfile),
+      [BULK_PUT]: () => jsonResponse({ memberships: [] }),
+    });
+    renderApp({
+      route:
+        "/organizations/00000000-0000-4000-9000-000000000001/members/permissions?userIds=00000000-0000-4000-8000-000000000003,00000000-0000-4000-8000-000000000001",
+    });
+    await screen.findByText("Carla Soto");
+    fireEvent.click(screen.getByRole("button", { name: "Ver modelos" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Aplicar a 2 miembros" }),
+    );
+    await screen.findByText("Permisos actualizados para 2 miembros.");
+    expect(transport.calls(BULK_PUT)[0].body).toMatchObject({
+      permissions: { readModels: true },
     });
   });
 
@@ -940,7 +1030,7 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
     }
   };
   const flag = (element: HTMLElement) =>
-    within(element).queryByRole("img", { name: "Despliega modelos" });
+    within(element).queryByRole("img", { name: "Escribe y despliega modelos" });
 
   it("marks the member row in the organization table (OrganizationMembersScreen)", async () => {
     await withDeploy(async () => {

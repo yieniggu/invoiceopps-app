@@ -23,12 +23,12 @@ const FLAG_BY_SCOPE = {
 >;
 
 /**
- * MLflow scopes do not depend on invoice flags: any member of the context may
- * emit them (organization membership; group membership for a group token),
- * but only while the organization has the Models section on (`mlEnabled`).
+ * MLflow scopes do not depend on invoice flags but on the models flags
+ * (MLOPS-08): `mlflow:read` needs the effective read (`readModels`, which
+ * `deployModels` implies) and `mlflow:write` the effective `deployModels`, and
+ * only while the organization has the Models section on (`mlEnabled`).
  */
-const MLFLOW_SCOPES = ["mlflow:read", "mlflow:write"] as const;
-type MlflowScope = (typeof MLFLOW_SCOPES)[number];
+type MlflowScope = "mlflow:read" | "mlflow:write";
 
 export const SCOPE_LABELS: Record<ApiTokenScope, string> = {
   "invoices:read": "Leer facturas",
@@ -53,26 +53,28 @@ export interface TokenScopeOption {
   allowed: ApiTokenScope[];
 }
 
-const isMlflowScope = (scope: ApiTokenScope): scope is MlflowScope =>
-  (MLFLOW_SCOPES as readonly string[]).includes(scope);
-
 /**
- * `mlflow`: the person belongs to the context and its organization has the
- * Models section on, which is all MLflow needs.
+ * `mlflow`: the organization has the Models section on; the MLflow scopes then
+ * follow the models flags held at any of the levels (organization OR group).
  */
 const allowedBy = (
   mlflow: boolean,
   ...levels: ReadonlyArray<InvoicePermissions | undefined>
-): ApiTokenScope[] =>
-  API_TOKEN_SCOPES.filter((scope) =>
-    isMlflowScope(scope)
-      ? mlflow
-      : levels.some((level) => level?.[FLAG_BY_SCOPE[scope]]),
+): ApiTokenScope[] => {
+  const write = mlflow && levels.some((level) => level?.deployModels);
+  const read = write || (mlflow && levels.some((level) => level?.readModels));
+  return API_TOKEN_SCOPES.filter((scope) =>
+    scope === "mlflow:read"
+      ? read
+      : scope === "mlflow:write"
+        ? write
+        : levels.some((level) => level?.[FLAG_BY_SCOPE[scope]]),
   );
+};
 
 /**
- * Scopes where the person holds at least one invoice permission or is a member
- * of an organization with Models on (MLflow scopes), in profile order: per organization the whole organization (organization flags) and its
+ * Scopes where the person holds at least one invoice permission or models flag
+ * (MLflow scopes need Models on), in profile order: per organization the whole organization (organization flags) and its
  * groups (organization OR group effective flags). With any organization flag
  * the groups the organization lists (`organizationGroups`) join the profile's,
  * deduplicated by id.
@@ -110,7 +112,7 @@ export function tokenScopeOptions(
       push(group.id, group.name, allowedBy(mlflow, permissions, effective));
     for (const group of organizationGroups.get(organizationId) ?? [])
       if (!known.has(group.id))
-        push(group.id, group.name, allowedBy(false, permissions));
+        push(group.id, group.name, allowedBy(mlflow, permissions));
     return options;
   });
 }
