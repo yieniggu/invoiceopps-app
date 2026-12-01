@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderApp } from "./test/renderApp";
@@ -341,8 +342,29 @@ describe("group summary and members table", () => {
     });
     renderApp({ route: `${DETAIL}/00000000-0000-4000-a000-000000000098` });
     await screen.findByRole("heading", { level: 1, name: "Ventas" });
-    // Presentation only: a sentence from the profile, never editable flags.
-    expect(screen.getByText("Puede leer facturas")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "El grupo y lo que puedes hacer en él por pertenecer a él.",
+      ),
+    ).toBeTruthy();
+    // Presentation only: «Tus permisos» lists the six group flags from the
+    // profile, never editable flags (AC-15).
+    const mine = screen.getByRole("region", { name: "Tus permisos" });
+    expect(
+      within(mine)
+        .getAllByRole("term")
+        .map((term) => [
+          term.textContent,
+          term.nextElementSibling?.textContent,
+        ]),
+    ).toEqual([
+      ["Leer facturas", "Sí"],
+      ["Crear facturas", "No"],
+      ["Eliminar facturas propias", "No"],
+      ["Eliminar facturas de otros", "No"],
+      ["Ver modelos", "No"],
+      ["Escribir y desplegar modelos", "No"],
+    ]);
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("group", { name: /Permisos/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Guardar/ })).toBeNull();
@@ -353,6 +375,49 @@ describe("group summary and members table", () => {
         /\/(memberships|users)$/.test(path),
       ),
     ).toEqual([]);
+  });
+
+  it("describes the group neutrally when the viewer is not a member of it", async () => {
+    const outsider = profileFixture({
+      memberships: [membership(north, "USER")],
+    });
+    mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: outsider }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: [sales] }),
+    });
+    renderApp({ route: `${DETAIL}/00000000-0000-4000-a000-000000000098` });
+    await screen.findByRole("heading", { level: 1, name: "Ventas" });
+    expect(screen.getByText("Resumen del grupo.")).toBeTruthy();
+    expect(screen.queryByText(/por pertenecer a él/)).toBeNull();
+  });
+
+  it("shows a platform administrator who is a plain member its group flags without the platform note (CR-903)", async () => {
+    const member = profileFixture({
+      isPlatformAdministrator: true,
+      memberships: [
+        membership(north, "USER", {
+          groups: [
+            { group: sales, effective: { ...none, readInvoices: true } },
+          ],
+        }),
+      ],
+    });
+    mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: member }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: [sales] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups/00000000-0000-4000-a000-000000000098/memberships":
+        () => jsonResponse(groupMembershipsPage([])),
+    });
+    renderApp({ route: `${DETAIL}/00000000-0000-4000-a000-000000000098` });
+    const mine = await screen.findByRole("region", { name: "Tus permisos" });
+    expect(
+      within(mine).queryByText(/administrador de la plataforma/),
+    ).toBeNull();
+    expect(within(mine).getByText("Sí")).toBeTruthy();
   });
 
   it("denies the members screen to a regular member without reading the list", async () => {
@@ -1331,5 +1396,103 @@ describe("«Despliega modelos» in permission summaries (CR-566)", () => {
     expect(within(ada).getByText("1 de 4 permisos")).toBeTruthy();
     expect(indicator(ada)).toBeNull();
     expect(within(ada).getByRole("img", { name: "Ve modelos" })).toBeTruthy();
+  });
+});
+
+// APP-16: the «Grupos» page draws only the groups the API lists. A USER with
+// organization-level read no longer gets the organization's other groups, so
+// a group it was removed from (or never joined) disappears once the list is
+// read again, and its URL answers «no encontrado».
+describe("APP-16 groups a USER does not belong to", () => {
+  it("drops a group from the groups page when the API stops listing it, on the next visit", async () => {
+    const member = profileFixture({
+      memberships: [
+        membership(north, "USER", {
+          permissions: { ...none, readInvoices: true },
+          groups: [
+            { group: sales, effective: { ...none, readInvoices: true } },
+          ],
+        }),
+      ],
+    });
+    let listed = [sales, accounting];
+    const transport = mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: member }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: listed }),
+    });
+    renderApp({ route: "/groups" });
+    expect(await screen.findByText("Contabilidad")).toBeTruthy();
+    listed = [sales];
+    // Opening the group and going back reads the list again (it is never
+    // kept fresh across screens): the group the API no longer lists is gone.
+    fireEvent.click(screen.getByRole("link", { name: "Ver grupo Ventas" }));
+    await screen.findByRole("heading", { level: 1, name: "Ventas" });
+    fireEvent.click(
+      screen.getByRole("link", { name: "Grupos de Academia Norte" }),
+    );
+    expect(await screen.findByText("Ventas")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Contabilidad")).toBeNull());
+    expect(screen.getByText("Ventas")).toBeTruthy();
+    expect(
+      transport.calls(
+        "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups",
+      ).length,
+    ).toBeGreaterThan(1);
+  });
+
+  it("drops a group the API stops listing when the person comes back to the tab (APP-16 AC-01)", async () => {
+    const member = profileFixture({
+      memberships: [
+        membership(north, "USER", {
+          groups: [
+            { group: sales, effective: { ...none, readInvoices: true } },
+          ],
+        }),
+      ],
+    });
+    let listed = [sales, accounting];
+    mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: member }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: listed }),
+    });
+    renderApp({ route: "/groups" });
+    expect(await screen.findByText("Contabilidad")).toBeTruthy();
+    listed = [sales];
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(screen.queryByText("Contabilidad")).toBeNull());
+    expect(screen.getByText("Ventas")).toBeTruthy();
+    act(() => focusManager.setFocused(undefined));
+  });
+
+  it("answers not found at the URL of a group the API does not list", async () => {
+    const member = profileFixture({
+      memberships: [
+        membership(north, "USER", {
+          permissions: { ...none, readInvoices: true },
+          groups: [
+            { group: sales, effective: { ...none, readInvoices: true } },
+          ],
+        }),
+      ],
+    });
+    mockTransport({
+      "GET /api/v1/auth/profile": () => jsonResponse({ profile: member }),
+      "GET /api/v1/groups": () => jsonResponse({ groups: [] }),
+      "GET /api/v1/organizations/00000000-0000-4000-9000-000000000001/groups":
+        () => jsonResponse({ groups: [sales] }),
+    });
+    renderApp({ route: `${DETAIL}/${accounting.id}` });
+    expect(
+      await screen.findByText(
+        "No encontramos ese grupo entre los que puedes ver.",
+      ),
+    ).toBeTruthy();
   });
 });

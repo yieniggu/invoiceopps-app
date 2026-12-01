@@ -1,5 +1,4 @@
 import { DataTable, type DataColumn } from "../../../components/DataTable";
-import type { OrganizationGroups } from "../../invoices/invoiceScopes";
 import type { Profile } from "../../auth/types";
 import { formatInstant } from "../../../lib/datetime";
 import {
@@ -20,13 +19,11 @@ const TONES: Record<TokenStatus, string> = {
 export function ApiTokenTable({
   tokens,
   profile,
-  organizationGroups,
   busy,
   onRevoke,
 }: {
   tokens: readonly ApiToken[];
   profile: Profile;
-  organizationGroups: OrganizationGroups;
   busy: boolean;
   onRevoke: (token: ApiToken, trigger: HTMLButtonElement) => void;
 }) {
@@ -35,7 +32,7 @@ export function ApiTokenTable({
     { header: "Nombre", cell: ({ name }) => name },
     {
       header: "Alcance",
-      cell: (token) => tokenScopeText(token, profile, organizationGroups),
+      cell: (token) => tokenScopeText(token, profile),
     },
     { header: "Permisos", cell: ({ scopes }) => scopesText(scopes) },
     { header: "Creado", cell: ({ createdAt }) => formatInstant(createdAt) },

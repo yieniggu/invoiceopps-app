@@ -25,6 +25,7 @@ import {
   invoicePage,
   ME,
   norte,
+  orgAdmin,
   orgReader,
   queryOf,
   READ,
@@ -807,15 +808,32 @@ describe("navigation entry (AC-18)", () => {
   });
 });
 
-describe("groups of an organization-wide reader (groupName variance)", () => {
+describe("groups of an organization ADMIN, the organization-wide reader (groupName variance)", () => {
   const optionLabels = () =>
     within(screen.getByLabelText("Grupo"))
       .getAllByRole("option")
       .map((option) => option.textContent);
 
-  it("offers a group the person is not a member of once the groups query answers", async () => {
+  it("never lists other groups to a USER with organization read: organization flags never reach a group", async () => {
     const transport = inboxTransport(
       orgReader,
+      () => invoicePage([]),
+      () => groupsOf(contabilidad, finanzas),
+    );
+    renderApp({ route: "/invoices" });
+    await waitFor(() =>
+      expect(optionLabels()).toEqual([
+        "Todos",
+        "Sin grupo asignado",
+        "Contabilidad",
+      ]),
+    );
+    expect(transport.calls(ORG_GROUPS)).toHaveLength(0);
+  });
+
+  it("offers a group the person is not a member of once the groups query answers", async () => {
+    const transport = inboxTransport(
+      orgAdmin,
       () => invoicePage([]),
       () => groupsOf(contabilidad, finanzas),
     );
@@ -838,7 +856,7 @@ describe("groups of an organization-wide reader (groupName variance)", () => {
   it("offers the organization, the ungrouped scope and the profile groups while the groups query loads", async () => {
     const pending = deferred<Response>();
     inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () => pending.promise,
     );
@@ -857,7 +875,7 @@ describe("groups of an organization-wide reader (groupName variance)", () => {
   it("keeps the profile options and offers a non-blocking «Reintentar» when the groups query fails", async () => {
     let failing = true;
     const transport = inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () =>
         failing
@@ -893,7 +911,7 @@ describe("groups of an organization-wide reader (groupName variance)", () => {
 
   it("does not ask for the organization's groups again within a minute of leaving and coming back", async () => {
     const transport = inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () => groupsOf(contabilidad, finanzas),
     );
@@ -909,7 +927,7 @@ describe("groups of an organization-wide reader (groupName variance)", () => {
   it("waits for the groups query before honouring a URL group of a non-member group, then lists it without rewriting the URL", async () => {
     const pending = deferred<Response>();
     const transport = inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(5, { groupId: finanzas.id })]),
       () => pending.promise,
     );
@@ -1615,7 +1633,7 @@ describe("re-review 2: stale page text and live regions (CR-380, CR-389)", () =>
   it("keeps the groups notice region mounted before the failure arrives", async () => {
     const groups = deferred<Response>();
     inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () => groups.promise,
     );
@@ -1696,7 +1714,7 @@ describe("re-review 2: focus, retry guards and pagination (CR-382, CR-385, CR-38
     const slow = deferred<Response>();
     let asked = 0;
     const transport = inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () => (++asked === 1 ? errorResponse(500, "INTERNAL") : slow.promise),
     );
@@ -2018,7 +2036,7 @@ describe("re-review 3: retry of a failed page (CR-402, CR-407)", () => {
     const slow = deferred<Response>();
     let asked = 0;
     inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([invoice(1)]),
       () => (++asked === 1 ? errorResponse(500, "INTERNAL") : slow.promise),
     );
@@ -2243,7 +2261,7 @@ describe("automation contract: results state", () => {
   it("keeps the anchor, as loading, while the groups of the URL's organization load", async () => {
     const groups = deferred<Response>();
     const transport = inboxTransport(
-      orgReader,
+      orgAdmin,
       () => invoicePage([]),
       () => groups.promise,
     );

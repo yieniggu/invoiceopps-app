@@ -16,6 +16,7 @@ export function useApiTokensQuery(request: {
   organizationId: string;
   page: number;
   pageSize: number;
+  includeRevoked: boolean;
 }) {
   const identityId = useIdentityId();
   return useQuery({

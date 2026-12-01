@@ -93,20 +93,20 @@ describe("canDeleteInvoiceFromProfile", () => {
     ).toBe(false);
   });
 
-  it("group invoice: organization flags also apply (org OR group)", () => {
+  it("group invoice: organization flags never apply, even to a member", () => {
     const orgOnly = profile(OTHERS, [
       { ...contabilidad, effective: NO_PERMISSIONS },
     ]);
     expect(
       canDeleteInvoiceFromProfile(orgOnly, inGroup(theirs, contabilidad.id)),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("a group the person is not a member of falls back to the organization flags", () => {
+  it("a group the person is not a member of offers nothing, whatever the organization flags", () => {
     const withOrg = profile(OWN, [{ ...compras, effective: NO_PERMISSIONS }]);
     expect(
       canDeleteInvoiceFromProfile(withOrg, inGroup(mine, contabilidad.id)),
-    ).toBe(true);
+    ).toBe(false);
     const without = profile(NO_PERMISSIONS, [
       { ...compras, effective: { ...OWN, ...OTHERS } },
     ]);

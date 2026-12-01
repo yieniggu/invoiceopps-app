@@ -1,5 +1,5 @@
 import type { Profile } from "../auth/types";
-import { invoiceScopeValue, type OrganizationGroups } from "./invoiceScopes";
+import { invoiceScopeValue } from "./invoiceScopes";
 
 // Where a person may create an invoice. As with the inbox, the profile only
 // decides what the form offers; the API stays the authority (403/404).
@@ -23,17 +23,17 @@ export const ORGANIZATION_SCOPE_LABEL = "Sin grupo asignado";
 
 /**
  * Scopes with effective create, in profile order: per organization the
- * organization scope (organization create) and then its groups. A group
- * counts with its own effective create, or through organization create for
- * every group the organization lists (`organizationGroups`, joined to the
- * profile's own and deduplicated by id).
+ * organization scope (organization create) and then the groups the person
+ * belongs to whose own flags grant create. Organization create never reaches
+ * a group. `canRead` also holds for an organization ADMIN, who reads every
+ * invoice of its organization.
  */
-export function createScopeOptions(
-  { memberships }: Memberships,
-  organizationGroups: OrganizationGroups = new Map(),
-): CreateScopeOption[] {
-  return memberships.flatMap(({ organization, permissions, groups }) => {
+export function createScopeOptions({
+  memberships,
+}: Memberships): CreateScopeOption[] {
+  return memberships.flatMap(({ organization, role, permissions, groups }) => {
     const { id: organizationId, name: organizationName } = organization;
+    const administrator = role === "ADMIN";
     const options: CreateScopeOption[] = [];
     if (permissions.createInvoices)
       options.push({
@@ -42,50 +42,25 @@ export function createScopeOptions(
         organizationId,
         organizationName,
         groupId: null,
-        canRead: permissions.readInvoices,
+        canRead: administrator || permissions.readInvoices,
       });
-    const own = groups.filter(
-      ({ effective }) => permissions.createInvoices || effective.createInvoices,
-    );
-    const known = new Set(own.map(({ group }) => group.id));
-    const unlisted = permissions.createInvoices
-      ? (organizationGroups.get(organizationId) ?? []).filter(
-          ({ id }) => !known.has(id),
-        )
-      : [];
-    for (const { group, effective } of own)
-      options.push(
-        groupOption(organizationId, organizationName, group, {
-          canRead: permissions.readInvoices || effective.readInvoices,
-        }),
-      );
-    for (const group of unlisted)
-      options.push(
-        groupOption(organizationId, organizationName, group, {
-          canRead: permissions.readInvoices,
-        }),
-      );
+    for (const { group, effective } of groups)
+      if (effective.createInvoices)
+        options.push({
+          value: invoiceScopeValue({
+            kind: "group",
+            organizationId,
+            groupId: group.id,
+          }),
+          label: group.name,
+          organizationId,
+          organizationName,
+          groupId: group.id,
+          canRead: administrator || effective.readInvoices,
+        });
     return options;
   });
 }
-
-const groupOption = (
-  organizationId: string,
-  organizationName: string,
-  group: { id: string; name: string },
-  { canRead }: { canRead: boolean },
-): CreateScopeOption => ({
-  value: invoiceScopeValue({
-    kind: "group",
-    organizationId,
-    groupId: group.id,
-  }),
-  label: group.name,
-  organizationId,
-  organizationName,
-  groupId: group.id,
-  canRead,
-});
 
 /** Create flag at organization level or effective through any group. */
 export function hasCreateAccess({ memberships }: Memberships): boolean {

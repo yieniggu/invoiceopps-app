@@ -115,8 +115,11 @@ function setup({ tokens = [], profile = me, create, total }: Options = {}) {
       const query = new URLSearchParams(search);
       const page = Number(query.get("page") ?? 1);
       const pageSize = Number(query.get("pageSize") ?? 20);
+      // The server leaves revoked tokens out with includeRevoked=false.
       const own = store.tokens.filter(
-        (item) => item.organizationId === query.get("organizationId"),
+        (item) =>
+          item.organizationId === query.get("organizationId") &&
+          (query.get("includeRevoked") !== "false" || item.revokedAt === null),
       );
       return jsonResponse({
         items: own.slice((page - 1) * pageSize, page * pageSize),
@@ -298,7 +301,7 @@ describe("entry point (AC-12)", () => {
     });
     await open("/api-tokens");
     expect(
-      await screen.findByText(`No tienes tokens en ${norte.name}.`),
+      await screen.findByText(`No tienes tokens sin revocar en ${norte.name}.`),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Emitir token" })).toBeNull();
   });
@@ -310,7 +313,7 @@ describe("entry point (AC-12)", () => {
     });
     await open("/api-tokens");
     expect(
-      await screen.findByText(`No tienes tokens en ${norte.name}.`),
+      await screen.findByText(`No tienes tokens sin revocar en ${norte.name}.`),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Emitir token" })).toBeNull();
     // One short line says why there is no button (CR-592).
@@ -348,7 +351,13 @@ describe("token list (AC-12)", () => {
       ],
     });
     await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ver tokens revocados" }),
+    );
     const table = await screen.findByRole("table", { name: /Tokens de API/ });
+    await waitFor(() =>
+      expect(within(table).getAllByRole("row").slice(1)).toHaveLength(3),
+    );
     const [limited, healthy, revoked] = within(table)
       .getAllByRole("row")
       .slice(1);
@@ -366,6 +375,31 @@ describe("token list (AC-12)", () => {
     );
     expect(within(healthy).queryByText("Limitado por permisos")).toBeNull();
     expect(within(revoked).queryByText("Limitado por permisos")).toBeNull();
+  });
+
+  it("flags an invoice scope the owner's permissions no longer allow, naming it (CR-906)", async () => {
+    setup({
+      tokens: [
+        token(1, {
+          name: "Robot grupo",
+          groupId: contabilidad.id,
+          scopes: ["invoices:read", "invoices:create"],
+          unusableScopes: ["invoices:create"],
+          limitedByPermissions: true,
+        }),
+      ],
+    });
+    await open();
+    const row = (await screen.findByText("Robot grupo")).closest(
+      "tr",
+    ) as HTMLElement;
+    const badge = within(row).getByText("Limitado por permisos");
+    expect(badge.getAttribute("title")).toBe(
+      "Tus permisos actuales no permiten usar: Crear facturas.",
+    );
+    expect(row.textContent).toContain(
+      "Tus permisos actuales no permiten usar: Crear facturas.",
+    );
   });
 
   it("shows own tokens with resolved scope names, permissions, dates and status", async () => {
@@ -389,9 +423,14 @@ describe("token list (AC-12)", () => {
       ],
     });
     await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ver tokens revocados" }),
+    );
     const table = await screen.findByRole("table", { name: /Tokens de API/ });
+    await waitFor(() =>
+      expect(within(table).getAllByRole("row").slice(1)).toHaveLength(3),
+    );
     const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(3);
     const [active, expired, revoked] = rows.map((row) =>
       within(row)
         .getAllByRole("cell")
@@ -484,7 +523,7 @@ describe("token list (AC-12)", () => {
     );
     expect(screen.queryByText("Del norte")).toBeNull();
     expect(screen.queryByRole("button", { name: /Revocar/ })).toBeNull();
-    expect(screen.queryByText(/No tienes tokens en/)).toBeNull();
+    expect(screen.queryByText(/No tienes tokens sin revocar en/)).toBeNull();
     expect(screen.getAllByTestId("skeleton").length).toBeGreaterThan(0);
     expect(visibleText(/Cargando/)).toEqual([]);
 
@@ -494,13 +533,13 @@ describe("token list (AC-12)", () => {
       );
     });
     expect(
-      await screen.findByText(`No tienes tokens en ${sur.name}.`),
+      await screen.findByText(`No tienes tokens sin revocar en ${sur.name}.`),
     ).toBeTruthy();
   });
 });
 
 describe("emission form (AC-12)", () => {
-  it("offers scopes grouped per organization, only where the person has permissions", async () => {
+  it("offers scopes grouped per organization, only where the person has permissions (never a group it is not a member of)", async () => {
     setup();
     await open();
     const dialog = await openForm();
@@ -509,13 +548,6 @@ describe("emission form (AC-12)", () => {
       group.label,
       [...group.querySelectorAll("option")].map((option) => option.textContent),
     ]);
-    await waitFor(() =>
-      expect(
-        [...select.querySelectorAll("option")].map(
-          (option) => option.textContent,
-        ),
-      ).toContain("Finanzas"),
-    );
     expect(groups.map(([label]) => label)).toEqual([norte.name, sur.name]);
     expect(
       [...select.querySelectorAll("optgroup")].map((group) =>
@@ -524,7 +556,9 @@ describe("emission form (AC-12)", () => {
         ),
       ),
     ).toEqual([
-      ["Toda la organización", "Contabilidad", "Finanzas"],
+      // Finanzas is a group of Norte the person does not belong to: the
+      // organization flags never reach it.
+      ["Toda la organización", "Contabilidad"],
       ["Compras"],
     ]);
   });
@@ -549,20 +583,13 @@ describe("emission form (AC-12)", () => {
     fireEvent.change(select, {
       target: { value: `group:${norte.id}:${contabilidad.id}` },
     });
-    expect(names()).toEqual([
-      "Leer facturas",
-      "Crear facturas",
-      "Eliminar facturas propias",
-      "MLflow: leer experimentos y modelos",
-      "MLflow: registrar experimentos y modelos",
-    ]);
+    // The group's own flags only: the organization's create and models
+    // flags never reach it.
+    expect(names()).toEqual(["Leer facturas", "Eliminar facturas propias"]);
     fireEvent.click(
       within(dialog).getByRole("checkbox", {
         name: "Eliminar facturas propias",
       }),
-    );
-    fireEvent.click(
-      within(dialog).getByRole("checkbox", { name: "Crear facturas" }),
     );
 
     fireEvent.change(select, {
@@ -581,7 +608,7 @@ describe("emission form (AC-12)", () => {
       within(dialog)
         .getAllByRole("checkbox")
         .map((box) => (box as HTMLInputElement).checked),
-    ).toEqual([false, false, false, false, false]);
+    ).toEqual([false, false]);
   });
 
   it("validates name and permissions accessibly before sending", async () => {
@@ -1070,7 +1097,7 @@ describe("copying (AC-14)", () => {
 });
 
 describe("revocation (AC-12)", () => {
-  it("asks first, returns focus on cancel and shows «Revocado» after confirming", async () => {
+  it("asks first, returns focus on cancel and, after confirming, hides the token until revoked ones are shown as «Revocado»", async () => {
     const { transport } = setup({
       tokens: [token(1, { name: "CI producción" })],
     });
@@ -1097,12 +1124,17 @@ describe("revocation (AC-12)", () => {
       expect(transport.calls(`DELETE ${TOKENS}/${uuid(901)}`)).toHaveLength(1),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Token revocado.")).toBeTruthy();
+    // Revoked tokens are hidden by default (AC-20).
+    await waitFor(() => expect(screen.queryByText("CI producción")).toBeNull());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ver tokens revocados" }),
+    );
     const row = (await screen.findByText("CI producción")).closest(
       "tr",
     ) as HTMLElement;
-    await waitFor(() => expect(within(row).getByText("Revocado")).toBeTruthy());
+    expect(within(row).getByText("Revocado")).toBeTruthy();
     expect(within(row).queryByRole("button", { name: /Revocar/ })).toBeNull();
-    expect(screen.getByText("Token revocado.")).toBeTruthy();
   });
 
   it("explains a failed revocation in Spanish and keeps the dialog open", async () => {
@@ -1178,5 +1210,73 @@ describe("a refused expiry (CR-320)", () => {
         "La caducidad debe ser futura y de máximo 29 días.",
       ),
     ).toBeNull();
+  });
+});
+
+describe("revoked tokens toggle (AC-20)", () => {
+  it("hides revoked tokens by default and shows or hides them with an eye button", async () => {
+    const { transport } = setup({
+      tokens: [
+        token(1, { name: "Vigente" }),
+        token(2, {
+          name: "Antiguo",
+          revokedAt: "2026-10-25T10:00:00.000Z",
+        }),
+      ],
+    });
+    await open();
+    const table = await screen.findByRole("table", { name: /Tokens de API/ });
+    expect(within(table).getByText("Vigente")).toBeTruthy();
+    expect(within(table).queryByText("Antiguo")).toBeNull();
+    const lists = () =>
+      transport
+        .calls(`GET ${TOKENS}`)
+        .map(({ search }) => new URLSearchParams(search).get("includeRevoked"));
+    expect(lists().at(-1)).toBe("false");
+
+    // A real button with a visible text label and an icon hidden from
+    // assistive technology; the text itself carries the state.
+    const show = screen.getByRole("button", { name: "Ver tokens revocados" });
+    expect(show.tagName).toBe("BUTTON");
+    expect(show.getAttribute("type")).toBe("button");
+    expect(show.getAttribute("aria-controls")).toBe("api-tokens-list");
+    expect(show.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.click(show);
+
+    expect(await screen.findByText("Antiguo")).toBeTruthy();
+    expect(screen.getByText("Vigente")).toBeTruthy();
+    // The change is announced politely (CR-910).
+    const announced = () =>
+      screen
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+        .join(" ");
+    expect(announced()).toContain("Mostrando tokens revocados");
+    expect(lists().at(-1)).toBe("true");
+    const hide = screen.getByRole("button", {
+      name: "Ocultar tokens revocados",
+    });
+    fireEvent.click(hide);
+    await waitFor(() => expect(screen.queryByText("Antiguo")).toBeNull());
+    expect(
+      screen.getByRole("button", { name: "Ver tokens revocados" }),
+    ).toBeTruthy();
+    expect(announced()).toContain("Ocultando tokens revocados");
+  });
+
+  it("says no unrevoked tokens remain when every token is revoked", async () => {
+    setup({
+      tokens: [
+        token(1, { name: "Viejo", revokedAt: "2026-10-25T10:00:00.000Z" }),
+      ],
+    });
+    await open();
+    expect(
+      await screen.findByText(`No tienes tokens sin revocar en ${norte.name}.`),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ver tokens revocados" }),
+    );
+    expect(await screen.findByText("Viejo")).toBeTruthy();
   });
 });

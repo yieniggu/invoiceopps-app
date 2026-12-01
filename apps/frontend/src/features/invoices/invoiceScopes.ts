@@ -42,18 +42,17 @@ export function invoiceScopeValue(scope: InvoiceScope): string {
 }
 
 /**
- * Whether the person reads every invoice of the organization: the platform
- * administrator (any organization) and an organization ADMIN, besides
- * organization-level `readInvoices`. The API stays the authority.
+ * Whether the person reads every invoice of the organization, every group
+ * included: only the platform administrator (any organization) and an
+ * organization ADMIN. Organization-level `readInvoices` covers the invoices
+ * without a group only, never a group. The API stays the authority.
  */
 function readsWholeOrganization(
   profile: Memberships,
   membership: Memberships["memberships"][number] | undefined,
 ): boolean {
   return (
-    profile.isPlatformAdministrator === true ||
-    membership?.role === "ADMIN" ||
-    membership?.permissions.readInvoices === true
+    profile.isPlatformAdministrator === true || membership?.role === "ADMIN"
   );
 }
 
@@ -75,10 +74,12 @@ export function readsWholeOrganizationById(
  * for the platform administrator (`platformOrganizations`, every organization)
  * and from the memberships otherwise; an organization appears only when it has
  * at least one scope. Per organization: «Todos» and «Sin grupo asignado» for
- * an organization-wide reader (platform administrator, ADMIN or organization
- * read) and then every group: all the groups the organization lists
- * (`organizationGroups`) for that reader, plus the profile's groups with
- * effective read, deduplicated by id.
+ * an organization-wide reader (platform administrator or ADMIN) and for a
+ * person with organization-level read («Todos» then spans only the scopes the
+ * person may read: the API answers the union), and then the groups: every
+ * group the organization lists (`organizationGroups`) for the organization-wide
+ * reader, plus the profile's groups whose own flags grant read, deduplicated
+ * by id.
  */
 export function invoiceScopeOptions(
   profile: Memberships,
@@ -117,7 +118,7 @@ export function invoiceScopeOptions(
       });
       const options: InvoiceScopeOption[] = [];
       const wholeOrganization = readsWholeOrganization(profile, membership);
-      if (wholeOrganization)
+      if (wholeOrganization || membership?.permissions.readInvoices === true)
         options.push(
           option(
             { kind: "organization", organizationId },
@@ -183,7 +184,7 @@ export function firstScopeOfOrganization(
   return own.find(({ context }) => context.kind === "organization") ?? own[0];
 }
 
-/** The whole of the first organization with organization read, else the first group. */
+/** «Todos» of the first organization that offers it, else the first group. */
 export function defaultInvoiceScopeOption(
   options: readonly InvoiceScopeOption[],
 ): InvoiceScopeOption | undefined {

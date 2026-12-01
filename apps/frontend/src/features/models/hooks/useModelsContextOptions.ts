@@ -19,10 +19,10 @@ const keepGroups = (results: Array<{ data: Group[] | undefined }>) =>
 /**
  * Contexts the Models selector offers. The profile only lists the groups a
  * person belongs to, so the groups the API lists are added for the
- * organizations with the Models section on where the person has
- * organization-level read (`readModels` or `deployModels`): that flag cascades
- * to every group. While that list loads, or if it fails, the profile's own
- * contexts stay.
+ * organizations with the Models section on that the person administers (an
+ * ADMIN reads every group, read-only). Organization-level flags never reach a
+ * group. While that list loads, or if it fails, the profile's own contexts
+ * stay.
  */
 export function useModelsContextOptions(profile: Profile) {
   const identityId = useIdentityId();
@@ -30,10 +30,8 @@ export function useModelsContextOptions(profile: Profile) {
     () =>
       profile.memberships
         .filter(
-          ({ organization, permissions }) =>
-            organization.mlEnabled === true &&
-            (permissions.readModels === true ||
-              permissions.deployModels === true),
+          ({ organization, role }) =>
+            organization.mlEnabled === true && role === "ADMIN",
         )
         .map(({ organization }) => organization.id),
     [profile],

@@ -7,6 +7,11 @@ import type { Profile } from "../../auth/types";
 import { paths } from "../../navigation/paths";
 import { Toast } from "../../../components/Toast";
 import { useRouteNotice } from "../../navigation/useRouteNotice";
+import {
+  YourPermissions,
+  type Viewer,
+} from "../../permissions/components/YourPermissions";
+import type { InvoicePermissions } from "../../permissions/types";
 import { ModelsSectionToggle } from "../components/ModelsSectionToggle";
 import { OrganizationGate } from "../components/OrganizationGate";
 import { useOrganizationQuery } from "../hooks/useOrganizations";
@@ -15,13 +20,26 @@ import { useOrganizationQuery } from "../hooks/useOrganizations";
 export function OrganizationDetailScreen({ profile }: { profile: Profile }) {
   return (
     <OrganizationGate profile={profile}>
-      {({ organization, canManage }) => (
-        <OrganizationSummaryView
-          key={organization.id}
-          organization={organization}
-          canManage={canManage}
-        />
-      )}
+      {({ organization, canManage }) => {
+        const membership = profile.memberships.find(
+          (entry) => entry.organization.id === organization.id,
+        );
+        return (
+          <OrganizationSummaryView
+            key={organization.id}
+            organization={organization}
+            canManage={canManage}
+            permissions={membership?.permissions}
+            viewer={
+              membership?.role === "ADMIN"
+                ? "admin"
+                : !membership && profile.isPlatformAdministrator
+                  ? "platform"
+                  : "member"
+            }
+          />
+        );
+      }}
     </OrganizationGate>
   );
 }
@@ -29,9 +47,14 @@ export function OrganizationDetailScreen({ profile }: { profile: Profile }) {
 function OrganizationSummaryView({
   organization,
   canManage,
+  permissions,
+  viewer,
 }: {
   organization: { id: string; name: string };
   canManage: boolean;
+  /** My organization-level flags (they apply to the organization scope only). */
+  permissions: InvoicePermissions | undefined;
+  viewer: Viewer;
 }) {
   const query = useOrganizationQuery(organization.id);
   const detail = query.data;
@@ -127,6 +150,11 @@ function OrganizationSummaryView({
           </dl>
         </section>
       ) : null}
+      <YourPermissions
+        scope="organization"
+        permissions={permissions}
+        viewer={viewer}
+      />
       {canManage && detail ? (
         <ModelsSectionToggle
           organizationId={organization.id}

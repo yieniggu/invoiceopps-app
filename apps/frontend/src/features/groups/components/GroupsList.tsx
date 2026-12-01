@@ -3,7 +3,11 @@ import { useGroupsQuery } from "../hooks/useGroups";
 import type { GroupMembershipProfile } from "../../auth/types";
 import { GroupRow } from "./GroupRow";
 
-/** Groups of one organization: all for an ADMIN, only own groups for a USER. */
+/**
+ * Groups of one organization as the API lists them: all for an ADMIN (read
+ * only where it is not a member), only own groups for a USER whatever its
+ * organization flags.
+ */
 export function GroupsList({
   organizationId,
   isAdmin,
@@ -41,17 +45,20 @@ export function GroupsList({
         </p>
       ) : (
         <ul className="card-grid">
-          {groups.data.map((group) => (
-            <GroupRow
-              key={group.id}
-              organizationId={organizationId}
-              group={group}
-              effective={
-                memberGroups.find((entry) => entry.group.id === group.id)
-                  ?.effective
-              }
-            />
-          ))}
+          {groups.data.map((group) => {
+            const effective = memberGroups.find(
+              (entry) => entry.group.id === group.id,
+            )?.effective;
+            return (
+              <GroupRow
+                key={group.id}
+                organizationId={organizationId}
+                group={group}
+                effective={effective}
+                readOnly={isAdmin && effective === undefined}
+              />
+            );
+          })}
         </ul>
       )}
     </>

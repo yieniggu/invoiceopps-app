@@ -209,7 +209,7 @@ export const invoiceKey = (
  */
 export const apiTokensKey = (
   identityId: string,
-  params?: PageParams & { organizationId: string },
+  params?: PageParams & { organizationId: string; includeRevoked: boolean },
 ) =>
   params === undefined
     ? ([...identity(identityId), "api-tokens"] as const)

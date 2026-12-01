@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -70,12 +71,17 @@ function ApiTokensContainer({ profile }: { profile: Profile }) {
     return text ? `?${text}` : "?";
   };
 
+  // Revoked tokens stay out of the list (and of its total and pages) until
+  // the person asks for them; the server filters, so paging stays exact.
+  const [showRevoked, setShowRevoked] = useState(false);
   const tokens = useApiTokensQuery({
     organizationId: organization.id,
     page,
     pageSize: PAGE_SIZE,
+    includeRevoked: showRevoked,
   });
-  const { options, organizationGroups } = useApiTokenScopeOptions(profile);
+  const { options } = useApiTokenScopeOptions(profile);
+  const RevokedIcon = showRevoked ? EyeOff : Eye;
   // One arrival per abandoned emission, so the same text can show again.
   const [abandoned, setAbandoned] = useState<{
     count: number;
@@ -172,6 +178,27 @@ function ApiTokensContainer({ profile }: { profile: Profile }) {
           </select>
         </div>
       ) : null}
+      <div className="header-actions">
+        <button
+          type="button"
+          className="secondary-button button-with-icon"
+          aria-controls="api-tokens-list"
+          onClick={() => {
+            const next = !showRevoked;
+            setShowRevoked(next);
+            // One polite announcement in the screen's status region.
+            setNotice(
+              next
+                ? "Mostrando tokens revocados"
+                : "Ocultando tokens revocados",
+            );
+            navigate(searchFor(organization.id, 1));
+          }}
+        >
+          <RevokedIcon aria-hidden="true" focusable="false" size={16} />
+          {showRevoked ? "Ocultar tokens revocados" : "Ver tokens revocados"}
+        </button>
+      </div>
       <QueryFeedback
         query={tokens}
         skeleton={3}
@@ -180,25 +207,30 @@ function ApiTokensContainer({ profile }: { profile: Profile }) {
         staleError="No fue posible actualizar la lista de tokens; lo que ves puede estar desactualizado."
         retryLabel="Reintentar tokens"
       />
-      {tokens.data &&
-      !tokens.isPlaceholderData &&
-      items.length === 0 &&
-      !outOfRange ? (
-        <p>No tienes tokens en {organization.name}.</p>
-      ) : null}
-      {items.length > 0 ? (
-        <ApiTokenTable
-          tokens={items}
-          profile={profile}
-          organizationGroups={organizationGroups}
-          busy={tokens.isPlaceholderData}
-          onRevoke={(token, trigger) => {
-            revokeTrigger.current = trigger;
-            setNotice("");
-            setRevoking(token);
-          }}
-        />
-      ) : null}
+      <div id="api-tokens-list" className="screen-stack">
+        {tokens.data &&
+        !tokens.isPlaceholderData &&
+        items.length === 0 &&
+        !outOfRange ? (
+          <p>
+            {showRevoked
+              ? `No tienes tokens en ${organization.name}.`
+              : `No tienes tokens sin revocar en ${organization.name}.`}
+          </p>
+        ) : null}
+        {items.length > 0 ? (
+          <ApiTokenTable
+            tokens={items}
+            profile={profile}
+            busy={tokens.isPlaceholderData}
+            onRevoke={(token, trigger) => {
+              revokeTrigger.current = trigger;
+              setNotice("");
+              setRevoking(token);
+            }}
+          />
+        ) : null}
+      </div>
       {tokens.data ? (
         <PaginationControls
           page={page}

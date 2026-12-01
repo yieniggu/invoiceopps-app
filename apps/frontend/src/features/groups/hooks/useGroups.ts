@@ -33,12 +33,18 @@ import type { InvoicePermissions } from "../../permissions/types";
 import type { PageRequest } from "../../orgs/types";
 import type { CreateGroupInput } from "../types";
 
+/**
+ * The groups of one organization the person may see. Read again when the
+ * person comes back to the tab (the app turns focus refetch off globally): a
+ * group the person was removed from disappears without a reload (APP-16).
+ */
 export function useGroupsQuery(organizationId: string, enabled = true) {
   const identityId = useIdentityId();
   return useQuery({
     queryKey: orgGroupsKey(identityId, organizationId),
     queryFn: ({ signal }) => listGroups(organizationId, signal),
     enabled,
+    refetchOnWindowFocus: true,
   });
 }
 

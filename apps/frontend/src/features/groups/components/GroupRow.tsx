@@ -12,11 +12,14 @@ export function GroupRow({
   organizationId,
   group,
   effective,
+  readOnly = false,
 }: {
   organizationId: string;
   group: Group;
   /** My effective flags in this group (presentation only), when I belong. */
   effective?: InvoicePermissions;
+  /** An administrator who is not a member: it sees the group read-only. */
+  readOnly?: boolean;
 }) {
   return (
     <li className="context-card">
@@ -27,6 +30,8 @@ export function GroupRow({
           {describePermissions(effective)}
           <DeployModelsIndicator permissions={effective} />
         </p>
+      ) : readOnly ? (
+        <p className="muted">No eres miembro: solo lectura</p>
       ) : null}
       <div className="action-row">
         <LinkButton

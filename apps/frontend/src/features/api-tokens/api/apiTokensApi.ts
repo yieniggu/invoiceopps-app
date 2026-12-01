@@ -5,7 +5,13 @@ import type { ApiTokenInput, ApiTokenPage, IssuedApiToken } from "../types";
 const base = "/api/v1/api-tokens";
 
 export const listApiTokens = (
-  request: { organizationId: string; page: number; pageSize: number },
+  request: {
+    organizationId: string;
+    page: number;
+    pageSize: number;
+    /** false leaves revoked tokens out of the page and of `total`. */
+    includeRevoked: boolean;
+  },
   signal?: AbortSignal,
 ) => apiRequest<ApiTokenPage>(withQuery(base, request), { signal });
 

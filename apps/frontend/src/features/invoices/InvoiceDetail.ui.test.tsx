@@ -385,7 +385,14 @@ const profileWith = (permissions: typeof READ) => () =>
     memberships: [
       membership(norte, "USER", {
         permissions,
-        groups: [{ group: contabilidad, effective: READ }],
+        // The same flags in the group membership: organization flags never
+        // reach a group, so a group invoice needs the group's own flags.
+        groups: [
+          {
+            group: contabilidad,
+            effective: { ...permissions, readInvoices: true },
+          },
+        ],
       }),
     ],
   });

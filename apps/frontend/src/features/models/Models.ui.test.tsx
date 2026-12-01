@@ -38,6 +38,7 @@ const profile = (
     enabled?: boolean;
     groups?: boolean;
     groupDeploy?: boolean;
+    role?: "ADMIN" | "USER";
   } = {},
 ) => {
   const {
@@ -46,12 +47,13 @@ const profile = (
     enabled = true,
     groups = false,
     groupDeploy = false,
+    role = "USER",
   } = options;
   const level = (write: boolean) =>
     write ? DEPLOY : read ? READER : NO_PERMISSIONS;
   return profileFixture({
     memberships: [
-      membership(enabled ? NORTE_ON : norte, "USER", {
+      membership(enabled ? NORTE_ON : norte, role, {
         permissions: level(deploy),
         groups: groups
           ? [
@@ -664,9 +666,10 @@ describe("MLOPS-05 states and failures", () => {
     );
   });
 
-  it("offers a group reachable only through the organization read flag (CR-003)", async () => {
+  it("offers an organization ADMIN a group it is not a member of, read-only (CR-009)", async () => {
     setup({
-      profile: () => profile({ deploy: false, read: true, groups: false }),
+      profile: () =>
+        profile({ deploy: true, read: true, groups: false, role: "ADMIN" }),
       orgGroups: [
         { ...contabilidad, organizationId: norte.id, memberCount: 0 },
       ],
@@ -681,12 +684,27 @@ describe("MLOPS-05 states and failures", () => {
       "Organización · Academia Norte",
       `Grupo ${contabilidad.name} · Academia Norte`,
     ]);
-    // The organization flag is read-only, so the group is read-only too.
+    // The ADMIN reads the group; its organization write never reaches it.
     fireEvent.change(select, {
       target: { value: `group:${norte.id}:${contabilidad.id}` },
     });
     await screen.findByText(/invoice-risk · versión 2/);
     expect(screen.queryByRole("button", { name: /^Desplegar/ })).toBeNull();
+  });
+
+  it("never lists the organization's groups for a USER, even with organization read (organization flags never reach a group)", async () => {
+    const { transport } = setup({
+      profile: () => profile({ deploy: true, read: true, groups: false }),
+      orgGroups: [{ id: uuid(555), name: "Ajeno" }],
+    });
+    await open();
+    expect(
+      await screen.findByText("Organización · Academia Norte"),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Contexto")).toBeNull();
+    expect(
+      transport.calls(`GET /api/v1/organizations/${norte.id}/groups`),
+    ).toHaveLength(0);
   });
 
   it("does not list the organization's groups for a person without organization read (CR-003)", async () => {

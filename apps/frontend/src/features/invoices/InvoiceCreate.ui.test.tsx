@@ -240,11 +240,12 @@ describe("organization and group selectors (AC-03)", () => {
   it("resets the group to the first one of the chosen organization", async () => {
     createTransport(creator, () => created());
     await openForm();
+    // Finanzas is not a group of the person: organization create never
+    // reaches it.
     await waitFor(() =>
       expect(optionTexts("Grupo")).toEqual([
         "Sin grupo asignado",
         "Contabilidad",
-        "Finanzas",
       ]),
     );
     set("Grupo", `group:${norte.id}:${contabilidad.id}`);
@@ -257,7 +258,7 @@ describe("organization and group selectors (AC-03)", () => {
   it("exposes the ids of every option for automation", async () => {
     createTransport(creator, () => created());
     await openForm();
-    await waitFor(() => expect(optionTexts("Grupo")).toHaveLength(3));
+    await waitFor(() => expect(optionTexts("Grupo")).toHaveLength(2));
     const org = screen.getByRole("option", { name: "Academia Norte" });
     expect(org.getAttribute("data-organization-id")).toBe(norte.id);
     const group = screen.getByRole("option", { name: "Contabilidad" });

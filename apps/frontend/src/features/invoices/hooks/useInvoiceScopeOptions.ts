@@ -22,8 +22,8 @@ const ORGANIZATIONS_STALE_TIME_MS = 60_000;
  * Scopes the inbox offers. Organizations: every one for the platform
  * administrator (all pages of the directory, bounded), the memberships'
  * otherwise. The profile lists only the groups a person belongs to, but an
- * organization-wide reader (platform administrator, ADMIN or organization
- * read) may open any group's invoices, so the groups of the *selected*
+ * organization-wide reader (platform administrator or organization ADMIN;
+ * organization permissions never reach a group) may open any group's invoices, so the groups of the *selected*
  * organization come from the organization's own list (the same entry the
  * groups screens use); other organizations are not asked until selected, so a
  * platform administrator never fans out one request per organization. While a

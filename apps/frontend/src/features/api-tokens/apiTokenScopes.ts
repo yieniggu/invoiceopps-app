@@ -1,9 +1,6 @@
 import { describeWait, isApiError } from "../auth/api/apiError";
 import type { Profile } from "../auth/types";
-import {
-  invoiceScopeValue,
-  type OrganizationGroups,
-} from "../invoices/invoiceScopes";
+import { invoiceScopeValue } from "../invoices/invoiceScopes";
 import type { InvoicePermissions } from "../permissions/types";
 import { API_TOKEN_SCOPES, type ApiToken, type ApiTokenScope } from "./types";
 
@@ -55,34 +52,34 @@ export interface TokenScopeOption {
 
 /**
  * `mlflow`: the organization has the Models section on; the MLflow scopes then
- * follow the models flags held at any of the levels (organization OR group).
+ * follow the models flags of the token's scope: the organization flags for an
+ * organization token, the group membership flags for a group token
+ * (organization flags never reach a group).
  */
 const allowedBy = (
   mlflow: boolean,
-  ...levels: ReadonlyArray<InvoicePermissions | undefined>
+  level: InvoicePermissions,
 ): ApiTokenScope[] => {
-  const write = mlflow && levels.some((level) => level?.deployModels);
-  const read = write || (mlflow && levels.some((level) => level?.readModels));
+  const write = mlflow && level.deployModels;
+  const read = write || (mlflow && level.readModels);
   return API_TOKEN_SCOPES.filter((scope) =>
     scope === "mlflow:read"
       ? read
       : scope === "mlflow:write"
         ? write
-        : levels.some((level) => level?.[FLAG_BY_SCOPE[scope]]),
+        : level[FLAG_BY_SCOPE[scope]],
   );
 };
 
 /**
  * Scopes where the person holds at least one invoice permission or models flag
- * (MLflow scopes need Models on), in profile order: per organization the whole organization (organization flags) and its
- * groups (organization OR group effective flags). With any organization flag
- * the groups the organization lists (`organizationGroups`) join the profile's,
- * deduplicated by id.
+ * (MLflow scopes need Models on), in profile order: per organization the whole
+ * organization (organization flags) and the groups the person belongs to
+ * (their own effective flags; organization flags never reach a group).
  */
-export function tokenScopeOptions(
-  { memberships }: Memberships,
-  organizationGroups: OrganizationGroups = new Map(),
-): TokenScopeOption[] {
+export function tokenScopeOptions({
+  memberships,
+}: Memberships): TokenScopeOption[] {
   return memberships.flatMap(({ organization, permissions, groups }) => {
     const { id: organizationId, name: organizationName } = organization;
     const mlflow = organization.mlEnabled === true;
@@ -107,12 +104,8 @@ export function tokenScopeOptions(
       });
     };
     push(null, ORGANIZATION_TOKEN_LABEL, allowedBy(mlflow, permissions));
-    const known = new Set(groups.map(({ group }) => group.id));
     for (const { group, effective } of groups)
-      push(group.id, group.name, allowedBy(mlflow, permissions, effective));
-    for (const group of organizationGroups.get(organizationId) ?? [])
-      if (!known.has(group.id))
-        push(group.id, group.name, allowedBy(mlflow, permissions));
+      push(group.id, group.name, allowedBy(mlflow, effective));
     return options;
   });
 }
@@ -141,17 +134,12 @@ export const scopesText = (scopes: readonly ApiTokenScope[]) =>
 export function tokenScopeText(
   { organizationId, groupId }: Pick<ApiToken, "organizationId" | "groupId">,
   { memberships }: Memberships,
-  organizationGroups: OrganizationGroups = new Map(),
 ) {
   if (groupId === null) return ORGANIZATION_TOKEN_LABEL;
-  const fromProfile = memberships
+  const name = memberships
     .filter(({ organization }) => organization.id === organizationId)
     .flatMap(({ groups }) => groups)
-    .find(({ group }) => group.id === groupId)?.group;
-  const listed = organizationGroups
-    .get(organizationId)
-    ?.find(({ id }) => id === groupId);
-  const name = fromProfile?.name ?? listed?.name;
+    .find(({ group }) => group.id === groupId)?.group.name;
   return name ? `Grupo ${name}` : "Un grupo de la organización";
 }
 

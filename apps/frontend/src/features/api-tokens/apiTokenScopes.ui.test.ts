@@ -52,11 +52,8 @@ const profile = profileFixture({
 }) as unknown as Profile;
 
 describe("tokenScopeOptions", () => {
-  it("offers organization and group scopes grouped per organization", () => {
-    const options = tokenScopeOptions(
-      profile,
-      new Map([[norte.id, [contabilidad, finanzas]]]),
-    );
+  it("offers the organization and only the member groups, grouped per organization", () => {
+    const options = tokenScopeOptions(profile);
     expect(
       options.map(({ organizationName, label, groupId }) => [
         organizationName,
@@ -66,7 +63,6 @@ describe("tokenScopeOptions", () => {
     ).toEqual([
       [norte.name, "Toda la organización", null],
       [norte.name, "Contabilidad", contabilidad.id],
-      [norte.name, "Finanzas", finanzas.id],
       [sur.name, "Compras", compras.id],
     ]);
   });
@@ -81,30 +77,18 @@ describe("tokenScopeOptions", () => {
     ]);
   });
 
-  it("limits group tokens to organization OR group effective flags", () => {
-    const options = tokenScopeOptions(
-      profile,
-      new Map([[norte.id, [contabilidad, finanzas]]]),
-    );
+  it("limits group tokens to the group's own effective flags", () => {
+    const options = tokenScopeOptions(profile);
     const byGroup = (id: string) =>
       options.find(({ groupId }) => groupId === id)?.allowed;
-    // Contabilidad: org read+create joined with its own read+delete-own.
+    // Contabilidad: its own read+delete-own; the organization's create and
+    // deployModels never reach the group.
     expect(byGroup(contabilidad.id)).toEqual([
       "invoices:read",
-      "invoices:create",
       "invoices:delete-own",
-      "mlflow:read",
-      "mlflow:write",
     ]);
-    // Finanzas is only reachable through the organization flags and the
-    // person is not a member of it: the organization models flags still
-    // cascade to it (MLOPS-08).
-    expect(byGroup(finanzas.id)).toEqual([
-      "invoices:read",
-      "invoices:create",
-      "mlflow:read",
-      "mlflow:write",
-    ]);
+    // Finanzas is not a group of the person: never offered.
+    expect(byGroup(finanzas.id)).toBeUndefined();
     // Compras: a group read flag grants read only, never write.
     expect(byGroup(compras.id)).toEqual(["invoices:read", "mlflow:read"]);
   });
@@ -157,22 +141,20 @@ describe("tokenScopeOptions", () => {
             }),
           ],
         }) as unknown as Profile,
-        new Map([[norte.id, [finanzas]]]),
       ).map(({ groupId, allowed }) => [groupId, allowed]);
 
-    // An ADMIN with no flag gets nothing.
+    // An ADMIN with no flag gets nothing: its read-only access never reaches
+    // a token (D3).
     expect(options(NO_PERMISSIONS)).toEqual([]);
-    // Read: only mlflow:read, in the organization and in every group.
+    // Read: only mlflow:read, in the organization and in its own group.
     expect(options(flags("readModels"))).toEqual([
       [null, ["mlflow:read"]],
       [contabilidad.id, ["mlflow:read"]],
-      [finanzas.id, ["mlflow:read"]],
     ]);
     // Write alone already implies read.
     expect(options(flags("deployModels"))).toEqual([
       [null, ["mlflow:read", "mlflow:write"]],
       [contabilidad.id, ["mlflow:read", "mlflow:write"]],
-      [finanzas.id, ["mlflow:read", "mlflow:write"]],
     ]);
   });
 

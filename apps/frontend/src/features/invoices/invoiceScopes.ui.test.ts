@@ -178,7 +178,7 @@ describe("invoiceScopeOptions with the organization groups", () => {
   const orgGroups = (...groups: Array<{ id: string; name: string }>) =>
     new Map([[norte.id, groups]]);
 
-  it("adds the groups the person is not a member of for organization read, without duplicating member groups", () => {
+  it("never adds a group the person is not a member of for organization read (organization flags never reach a group)", () => {
     const options = invoiceScopeOptions(
       profileOf([
         membershipOf(norte, READ, [{ group: contabilidad, effective: READ }]),
@@ -189,7 +189,26 @@ describe("invoiceScopeOptions with the organization groups", () => {
       "Todos",
       "Sin grupo asignado",
       "Contabilidad",
+    ]);
+  });
+
+  it("adds every group the organization lists for an ADMIN, without duplicating member groups", () => {
+    const options = invoiceScopeOptions(
+      profileOf([
+        {
+          ...membershipOf(norte, NO_PERMISSIONS, [
+            { group: contabilidad, effective: NO_PERMISSIONS },
+          ]),
+          role: "ADMIN",
+        },
+      ]),
+      orgGroups(compras, contabilidad, finanzas),
+    );
+    expect(options.map(({ label }) => label)).toEqual([
+      "Todos",
+      "Sin grupo asignado",
       "Compras",
+      "Contabilidad",
       "Finanzas",
     ]);
     expect(new Set(options.map(({ value }) => value)).size).toBe(5);
@@ -209,7 +228,10 @@ describe("invoiceScopeOptions with the organization groups", () => {
 
   it("does not offer groups of another organization when there are several organizations", () => {
     const options = invoiceScopeOptions(
-      profileOf([membershipOf(norte, READ), membershipOf(sur, READ)]),
+      profileOf([
+        { ...membershipOf(norte, READ), role: "ADMIN" },
+        membershipOf(sur, READ),
+      ]),
       orgGroups(finanzas),
     );
     expect(
@@ -230,8 +252,10 @@ describe("invoiceScopeOptions with the organization groups", () => {
     });
   });
 
-  it("resolves a URL group of a non-member group only once the groups are known", () => {
-    const profile = profileOf([membershipOf(norte, READ)]);
+  it("resolves a URL group of a non-member group for an ADMIN only once the groups are known", () => {
+    const profile = profileOf([
+      { ...membershipOf(norte, NO_PERMISSIONS), role: "ADMIN" },
+    ]);
     const search = new URLSearchParams(
       `organizationId=${norte.id}&groupId=${finanzas.id}`,
     );

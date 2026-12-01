@@ -29,6 +29,22 @@ export const orgReader = () =>
     ],
   });
 
+/**
+ * Organization ADMIN of Norte with organization read, member of Contabilidad:
+ * the only kind of member (besides the platform administrator) that reads
+ * every group of the organization, so the inbox lists the organization's
+ * groups for it.
+ */
+export const orgAdmin = () =>
+  profileFixture({
+    memberships: [
+      membership(norte, "ADMIN", {
+        permissions: READ,
+        groups: [{ group: contabilidad, effective: READ }],
+      }),
+    ],
+  });
+
 /** Profile that reads only the group Compras of Norte. */
 export const groupReader = () =>
   profileFixture({

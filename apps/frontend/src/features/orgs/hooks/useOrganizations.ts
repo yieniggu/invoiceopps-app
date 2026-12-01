@@ -41,6 +41,9 @@ export function useOrganizationQuery(organizationId: string, enabled = true) {
     queryKey: orgKey(identityId, organizationId),
     queryFn: ({ signal }) => getOrganization(organizationId, signal),
     enabled,
+    // Its group count follows the visible groups: refreshed with them when
+    // the person comes back to the tab (APP-16).
+    refetchOnWindowFocus: true,
   });
 }
 

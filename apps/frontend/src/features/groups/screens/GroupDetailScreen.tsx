@@ -5,8 +5,10 @@ import { PageHeader } from "../../../components/PageHeader";
 import { QueryFeedback } from "../../../components/QueryFeedback";
 import type { Profile } from "../../auth/types";
 import { paths } from "../../navigation/paths";
-import { DeployModelsIndicator } from "../../permissions/components/DeployModelsIndicator";
-import { describePermissions } from "../../permissions/types";
+import {
+  YourPermissions,
+  type Viewer,
+} from "../../permissions/components/YourPermissions";
 import { GroupGate, type GroupContext } from "../components/GroupGate";
 import { useGroupMembersPageQuery } from "../hooks/useGroups";
 
@@ -14,7 +16,20 @@ import { useGroupMembersPageQuery } from "../hooks/useGroups";
 export function GroupDetailScreen({ profile }: { profile: Profile }) {
   return (
     <GroupGate profile={profile}>
-      {(context) => <GroupSummary {...context} />}
+      {(context) => {
+        const membership = profile.memberships.find(
+          (entry) => entry.organization.id === context.organization.id,
+        );
+        const viewer: Viewer =
+          membership?.role === "ADMIN"
+            ? "admin"
+            : // Same rule as the organization page: the platform note only
+              // for a platform administrator without a membership here.
+              !membership && profile.isPlatformAdministrator
+              ? "platform"
+              : "member";
+        return <GroupSummary {...context} viewer={viewer} />;
+      }}
     </GroupGate>
   );
 }
@@ -26,7 +41,8 @@ function GroupSummary({
   effective,
   refreshFailed,
   retry,
-}: GroupContext) {
+  viewer,
+}: GroupContext & { viewer: Viewer }) {
   // The member list is admin-only; a plain member sees their own flags
   // instead. One row is enough: the summary only shows how many there are.
   const members = useGroupMembersPageQuery(
@@ -47,7 +63,9 @@ function GroupSummary({
         description={
           canManage
             ? "Resumen del grupo. Desde «Miembros» defines quiénes lo integran y qué pueden hacer con las facturas en él."
-            : "Estos son los permisos sobre facturas que tienes por pertenecer a este grupo."
+            : effective !== undefined
+              ? "El grupo y lo que puedes hacer en él por pertenecer a él."
+              : "Resumen del grupo."
         }
         action={
           canManage ? (
@@ -104,13 +122,13 @@ function GroupSummary({
             retryLabel="Reintentar miembros del grupo"
           />
         ) : null}
-        {!canManage && effective ? (
-          <p className="muted">
-            {describePermissions(effective)}
-            <DeployModelsIndicator permissions={effective} />
-          </p>
-        ) : null}
       </section>
+      <YourPermissions
+        scope="group"
+        permissions={effective}
+        viewer={viewer}
+        member={effective !== undefined}
+      />
     </div>
   );
 }

@@ -65,9 +65,8 @@ describe("models contexts", () => {
 
   it("offers only the contexts with effective read (MLOPS-08 AC-09)", () => {
     const base = profile();
-    // No flag at all in the organization (an ADMIN gets nothing): only the
-    // group whose effective flags grant read is offered.
-    base.memberships[0]!.role = "ADMIN";
+    // No flag at all in the organization: only the group whose own flags
+    // grant read is offered.
     base.memberships[0]!.permissions = NO_PERMISSIONS;
     base.memberships[0]!.groups[0]!.effective = READ;
     expect(modelsContextOptions(base).map((o) => o.label)).toEqual([
@@ -102,12 +101,22 @@ describe("models contexts", () => {
     ]);
   });
 
-  it("adds the organization's other groups when the organization grants read (CR-003)", () => {
+  it("never adds the organization's other groups for organization read alone: organization flags never reach a group", () => {
     const base = profile();
-    base.memberships[0]!.permissions = READ;
+    base.memberships[0]!.permissions = DEPLOY;
     base.memberships[0]!.groups = [];
-    const reachable = { id: GROUP, name: "Finanzas" };
-    const groups = new Map([[ORG_A, [reachable]]]);
+    const groups = new Map([[ORG_A, [{ id: GROUP, name: "Finanzas" }]]]);
+    expect(
+      modelsContextOptions(base, groups).map((o) => [o.label, o.canDeploy]),
+    ).toEqual([["Organización · Acme", true]]);
+  });
+
+  it("offers an ADMIN without flags its organization and every group, read-only (CR-009)", () => {
+    const base = profile();
+    base.memberships[0]!.role = "ADMIN";
+    base.memberships[0]!.permissions = NO_PERMISSIONS;
+    base.memberships[0]!.groups = [];
+    const groups = new Map([[ORG_A, [{ id: GROUP, name: "Finanzas" }]]]);
     expect(
       modelsContextOptions(base, groups).map((o) => [
         o.label,
@@ -118,15 +127,18 @@ describe("models contexts", () => {
       ["Organización · Acme", null, false],
       ["Grupo Finanzas · Acme", GROUP, false],
     ]);
+    expect(hasModelsAccess(base)).toBe(true);
   });
 
-  it("marks the cascaded groups writable when the organization flag writes (CR-003)", () => {
+  it("keeps an ADMIN's group read-only unless its own group flag writes", () => {
     const base = profile();
+    base.memberships[0]!.role = "ADMIN";
     base.memberships[0]!.groups = [];
     const groups = new Map([[ORG_A, [{ id: GROUP, name: "Finanzas" }]]]);
+    // Organization write does not reach the group.
     expect(modelsContextOptions(base, groups).map((o) => o.canDeploy)).toEqual([
       true,
-      true,
+      false,
     ]);
   });
 

@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { NO_PERMISSIONS } from "../permissions/types";
-import {
-  compras,
-  contabilidad,
-  finanzas,
-  norte,
-  sur,
-} from "../../test/invoices";
+import { compras, contabilidad, norte, sur } from "../../test/invoices";
 import { createScopeOptions, hasCreateAccess } from "./invoiceCreateScopes";
 
 const CREATE = { ...NO_PERMISSIONS, createInvoices: true };
@@ -66,22 +60,31 @@ describe("createScopeOptions", () => {
     expect(options.map(({ label }) => label)).toEqual(["Contabilidad"]);
   });
 
-  it("adds the groups the organization lists, deduplicated, for an organization creator only", () => {
-    const listed = new Map([
-      [norte.id, [contabilidad, finanzas]],
-      [sur.id, [compras]],
-    ]);
+  it("never offers a group through organization create: only member groups with their own create", () => {
     const options = createScopeOptions(
       profile([
-        membership(norte, CREATE, [{ group: contabilidad, effective: CREATE }]),
+        membership(norte, CREATE, [{ group: contabilidad, effective: READ }]),
         membership(sur, READ),
       ]),
-      listed,
     );
-    expect(options.map(({ label }) => label)).toEqual([
-      "Sin grupo asignado",
-      "Contabilidad",
-      "Finanzas",
+    expect(options.map(({ label }) => label)).toEqual(["Sin grupo asignado"]);
+  });
+
+  it("lets an organization ADMIN open what it creates anywhere (canRead)", () => {
+    const admin = {
+      ...membership(norte, CREATE, [
+        { group: contabilidad, effective: CREATE },
+      ]),
+      role: "ADMIN",
+    };
+    expect(
+      createScopeOptions(profile([admin])).map(({ label, canRead }) => [
+        label,
+        canRead,
+      ]),
+    ).toEqual([
+      ["Sin grupo asignado", true],
+      ["Contabilidad", true],
     ]);
   });
 
