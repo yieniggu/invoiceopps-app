@@ -499,18 +499,30 @@ describe("RP0-16 a token never widens the owner's permissions (AC-09)", () => {
     expect(cookie).toBeDefined();
   });
 
-  it("lets an organization token reach the organization and every group", async () => {
+  // Old contract (an organization token reached every group) changed:
+  // organization flags never reach a group, so the token is limited by the
+  // owner's group memberships.
+  it("lets an organization token reach the organization and the groups of the owner, and answers 404 elsewhere", async () => {
     const { s, secret } = await world(ALL_FLAGS, { scopes: READ_CREATE });
     const other = await makeGroup(s.org.id, "Other");
+    const hidden = await makeGroup(s.org.id, "Hidden");
+    await addToGroup(s.group.id, s.member.id, s.org.id, ALL_FLAGS);
+    await addToGroup(other.id, s.member.id, s.org.id, ALL_FLAGS);
 
     for (const groupId of [null, s.group.id, other.id]) {
       const created = await bearerCreate(secret, payload(s, { groupId }));
       expect(created.status).toBe(201);
       expect((await bearerList(secret, s, groupId)).status).toBe(200);
     }
+    const notMember = await bearerCreate(
+      secret,
+      payload(s, { groupId: hidden.id }),
+    );
+    expect(notMember.status).toBe(404);
+    expect((await bearerList(secret, s, hidden.id)).status).toBe(404);
   });
 
-  it("limits an organization token to the owner's group-level permission (org OR group)", async () => {
+  it("limits an organization token to the owner's group-level permission (group membership flags)", async () => {
     const { s, secret } = await world(NO_FLAGS, {
       scopes: ["invoices:create"],
     });
@@ -553,6 +565,9 @@ describe("RP0-16 a group token stays inside its group (AC-09, SUP-1)", () => {
   async function groupWorld() {
     const w = await world(ALL_FLAGS, { onGroup: true });
     const other = await makeGroup(w.s.org.id, "Other");
+    // The owner belongs to both groups: the token is what narrows the access.
+    await addToGroup(w.s.group.id, w.s.member.id, w.s.org.id, ALL_FLAGS);
+    await addToGroup(other.id, w.s.member.id, w.s.org.id, ALL_FLAGS);
     return { ...w, other };
   }
 

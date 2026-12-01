@@ -228,7 +228,7 @@ export const OrganizationCountsSchema = z
   .meta({
     id: "OrganizationCounts",
     description:
-      "memberCount is every member; groupCount is every group for an ADMIN, the platform administrator and a member whose organization-level readInvoices is effective, otherwise only own groups",
+      "memberCount is every member; groupCount is every group for an ADMIN and the platform administrator, otherwise only the groups the actor is a member of (organization-level permissions never widen it)",
   });
 
 export const OrganizationDetailResponseSchema = z

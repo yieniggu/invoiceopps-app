@@ -18,7 +18,8 @@ import type { ApiTokenContext } from "../api-tokens/types.js";
 import {
   canDeleteInvoice,
   loadEffectivePermissions,
-  loadScopePermissions,
+  loadReadableInvoiceScopes,
+  NO_INVOICE_PERMISSIONS,
   type InvoicePermissions,
 } from "../groups/invoice-permissions.js";
 import { lockMembershipsForInvoiceWrite } from "../groups/locks.js";
@@ -51,6 +52,25 @@ import type {
 
 /** scopeKey of an invoice outside any group (mirrors the database CHECK). */
 const ORGANIZATION_SCOPE_KEY = "organization";
+
+/**
+ * Whether a session actor is an ADMIN of the organization (CR-009 read-only
+ * administrator access). A Bearer token never gets it, so a token answers as
+ * if the role did not exist.
+ */
+async function isSessionOrganizationAdmin(
+  database: Prisma.TransactionClient,
+  userId: string,
+  organizationId: string,
+  token: ApiTokenContext | null,
+): Promise<boolean> {
+  if (token) return false;
+  const membership = await database.organizationMembership.findUnique({
+    where: { userId_organizationId: { userId, organizationId } },
+    select: { role: true },
+  });
+  return membership?.role === OrganizationRole.ADMIN;
+}
 
 /** Attempts after a unique violation before answering a retryable 503. */
 const MAX_UNIQUE_RACE_ATTEMPTS = 3;
@@ -233,18 +253,26 @@ export function createInvoiceCreateService(
       await requireLiveApiToken(database, actorUserId, token, { lock });
       requireTokenOrganization(token, organizationId);
     }
-    const organizationMembership = lock
-      ? (
-          await lockMembershipsForInvoiceWrite(database, {
-            userId: actorUserId,
-            organizationId,
-            groupId,
-          })
-        ).organizationMembership
-      : await database.organizationMembership.findFirst({
-          where: { userId: actorUserId, organizationId },
-          select: { id: true },
-        });
+    const { organizationMembership, groupMembership } = lock
+      ? await lockMembershipsForInvoiceWrite(database, {
+          userId: actorUserId,
+          organizationId,
+          groupId,
+        })
+      : {
+          organizationMembership:
+            await database.organizationMembership.findFirst({
+              where: { userId: actorUserId, organizationId },
+              select: { id: true },
+            }),
+          groupMembership:
+            groupId === null
+              ? null
+              : await database.groupMembership.findFirst({
+                  where: { userId: actorUserId, organizationId, groupId },
+                  select: { id: true },
+                }),
+        };
     // Nonexistent organization and non-member are indistinguishable; the
     // platform administrator has no implicit membership.
     if (!organizationMembership) throw notFound();
@@ -254,6 +282,25 @@ export function createInvoiceCreateService(
         select: { id: true },
       });
       if (!group) throw notFound();
+      // Organization flags never reach a group: a non-member does not see it
+      // (404), except a session ADMIN, who sees it read-only (403).
+      if (!groupMembership) {
+        if (
+          await isSessionOrganizationAdmin(
+            database,
+            actorUserId,
+            organizationId,
+            token,
+          )
+        ) {
+          throw new ApiError(
+            403,
+            "FORBIDDEN",
+            "Creating invoices in this scope is not allowed",
+          );
+        }
+        throw notFound();
+      }
     }
     const permissions = await loadEffectivePermissions(database, {
       userId: actorUserId,
@@ -459,8 +506,14 @@ function forbidden() {
   return new ApiError(403, "FORBIDDEN", "Reading invoices is not allowed");
 }
 
-/** The where of the list, built from the validated query only. */
-function listWhere(query: InvoiceListQuery): Prisma.InvoiceWhereInput {
+/**
+ * The where of the list, built from the validated query and, for a read that
+ * spans scopes without administrator access, the readable scopeKeys.
+ */
+function listWhere(
+  query: InvoiceListQuery,
+  readableScopeKeys?: readonly string[],
+): Prisma.InvoiceWhereInput {
   const { groupId, ungrouped, q } = query;
   return {
     organizationId: query.organizationId,
@@ -469,7 +522,9 @@ function listWhere(query: InvoiceListQuery): Prisma.InvoiceWhereInput {
       ? { scopeKey: groupId }
       : ungrouped
         ? { scopeKey: ORGANIZATION_SCOPE_KEY }
-        : {}),
+        : readableScopeKeys
+          ? { scopeKey: { in: [...readableScopeKeys] } }
+          : {}),
     ...(query.businessStatus ? { businessStatus: query.businessStatus } : {}),
     ...(query.issuedFrom || query.issuedTo
       ? {
@@ -560,10 +615,9 @@ export function createInvoiceReadService(
   }
 
   /**
-   * Group scope: organization read sees every group of the organization;
-   * otherwise only a member of the group, and then its effective read decides.
-   * The caller already proved the group exists in the organization. The
-   * organization-level and the effective flags come from one load.
+   * Group scope: only a member of the group sees it (anyone else gets 404,
+   * whatever the organization flags), and then the group's own read flag
+   * decides. The caller already proved the group exists in the organization.
    */
   async function requireGroupRead(
     transaction: Prisma.TransactionClient,
@@ -571,11 +625,11 @@ export function createInvoiceReadService(
     organizationId: string,
     groupId: string,
   ) {
-    const { organization, effective } = await loadScopePermissions(
-      transaction,
-      { userId, organizationId, groupId },
-    );
-    if (organization.readInvoices) return effective;
+    const effective = await loadEffectivePermissions(transaction, {
+      userId,
+      organizationId,
+      groupId,
+    });
     const member = await transaction.groupMembership.findFirst({
       where: { userId, organizationId, groupId },
       select: { userId: true },
@@ -620,13 +674,43 @@ export function createInvoiceReadService(
             groupId: null,
           })
         : await requireGroupRead(transaction, userId, organizationId, groupId);
-    if (groupId === null && !effective.readInvoices) throw forbidden();
+    if (!effective.readInvoices) throw forbidden();
     assertTokenAllows(
       token,
       groupId,
       effective,
       (allowed) => allowed.readInvoices,
     );
+  }
+
+  /**
+   * The scopeKeys a non-administrator read of "every scope" covers: the
+   * organization scope with the organization read, plus each member group
+   * with its own read. 403 when there is none; a group token cannot list
+   * across scopes and an organization token needs invoices:read.
+   */
+  async function readableScopeKeys(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    organizationId: string,
+    token: ApiTokenContext | null,
+  ): Promise<string[]> {
+    const scopes = await loadReadableInvoiceScopes(transaction, {
+      userId,
+      organizationId,
+    });
+    const keys = [
+      ...(scopes.organization ? [ORGANIZATION_SCOPE_KEY] : []),
+      ...scopes.groupIds,
+    ];
+    if (keys.length === 0) throw forbidden();
+    assertTokenAllows(
+      token,
+      null,
+      { ...NO_INVOICE_PERMISSIONS, readInvoices: true },
+      (allowed) => allowed.readInvoices,
+    );
+    return keys;
   }
 
   return {
@@ -647,16 +731,30 @@ export function createInvoiceReadService(
           });
           if (!group) throw notFound();
         }
-        // Without a groupId the list spans the organization scope.
-        await authorizeRead(
-          transaction,
-          userId,
-          organizationId,
-          groupId ?? null,
-          token,
-          adminRead,
-        );
-        const where = listWhere(query);
+        // Without a groupId (and without ungrouped) the list spans every
+        // scope the actor may read: everything for an administrator read,
+        // otherwise the union of its readable scopes (D2).
+        const spansScopes = groupId === undefined && !query.ungrouped;
+        const readable =
+          spansScopes && !adminRead
+            ? await readableScopeKeys(
+                transaction,
+                userId,
+                organizationId,
+                token,
+              )
+            : undefined;
+        if (!spansScopes) {
+          await authorizeRead(
+            transaction,
+            userId,
+            organizationId,
+            groupId ?? null,
+            token,
+            adminRead,
+          );
+        }
+        const where = listWhere(query, readable);
         // Sequential: the transaction owns one connection and both reads see
         // the same snapshot.
         const rows = await transaction.invoice.findMany({
@@ -715,11 +813,12 @@ export type InvoiceDeletionDecision = "allowed" | "forbidden" | "not-found";
 /**
  * Pure outcome of a deletion for an actor that belongs to the organization.
  * An organization invoice is in scope for every member. A group invoice is in
- * scope for a member of the group; any other member sees it only when the
- * organization-level flags grant readInvoices or the applicable delete flag,
- * otherwise it answers like a missing invoice. Inside the scope the
- * applicable delete flag (own or others) of the effective permissions decides;
- * read and create are never required.
+ * scope only for a member of the group, whatever the organization flags; any
+ * other member gets the answer of a missing invoice, except a session ADMIN,
+ * who sees it read-only (CR-009) and is told it may not delete it. Inside the
+ * scope the applicable delete flag (own or others) of the effective
+ * permissions (the group's own flags for a group invoice) decides; read and
+ * create are never required.
  *
  * Contract note (CR-337): inside the organization scope the answer differs on
  * purpose (403 for a visible invoice the actor may not delete, 404 for one
@@ -729,22 +828,16 @@ export type InvoiceDeletionDecision = "allowed" | "forbidden" | "not-found";
  */
 export function decideInvoiceDeletion(input: {
   groupId: string | null;
-  organizationPermissions: InvoicePermissions;
   effectivePermissions: InvoicePermissions;
   isGroupMember: boolean;
+  /** Session ADMIN of the organization (never true for a Bearer token). */
+  isAdministratorRead: boolean;
   creatorUserId: string;
   actorUserId: string;
 }): InvoiceDeletionDecision {
   const { creatorUserId, actorUserId } = input;
   if (input.groupId !== null && !input.isGroupMember) {
-    const visible =
-      input.organizationPermissions.readInvoices ||
-      canDeleteInvoice(
-        input.organizationPermissions,
-        creatorUserId,
-        actorUserId,
-      );
-    if (!visible) return "not-found";
+    return input.isAdministratorRead ? "forbidden" : "not-found";
   }
   return canDeleteInvoice(
     input.effectivePermissions,
@@ -801,19 +894,25 @@ export function createInvoiceDeleteService(
       });
     // The platform administrator has no implicit membership.
     if (!organizationMembership) throw notFound();
-    const {
-      organization: organizationPermissions,
-      effective: effectivePermissions,
-    } = await loadScopePermissions(transaction, {
+    const effectivePermissions = await loadEffectivePermissions(transaction, {
       userId: actorUserId,
       organizationId,
       groupId: invoice.groupId,
     });
+    const isGroupMember = groupMembership !== null;
     const decision = decideInvoiceDeletion({
       groupId: invoice.groupId,
-      organizationPermissions,
       effectivePermissions,
-      isGroupMember: groupMembership !== null,
+      isGroupMember,
+      isAdministratorRead:
+        invoice.groupId !== null &&
+        !isGroupMember &&
+        (await isSessionOrganizationAdmin(
+          transaction,
+          actorUserId,
+          organizationId,
+          token,
+        )),
       creatorUserId: invoice.createdByUserId,
       actorUserId,
     });

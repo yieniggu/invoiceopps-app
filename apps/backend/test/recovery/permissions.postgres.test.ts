@@ -593,7 +593,7 @@ describe("RP0-22 effective permissions loader", () => {
     ).toEqual({ ...NO_FLAGS, createInvoices: true });
   });
 
-  it("gives an organization ADMIN with all flags false nothing, and ORs organization and group flags", async () => {
+  it("gives an organization ADMIN with all flags false nothing, and never ORs organization flags into a group", async () => {
     const s = await scenario();
     await addToGroup(s.group.id, s.member.id, s.org.id, {
       createInvoices: true,
@@ -623,7 +623,8 @@ describe("RP0-22 effective permissions loader", () => {
         organizationId: s.org.id,
         groupId: s.group.id,
       }),
-    ).toEqual({ ...NO_FLAGS, readInvoices: true, createInvoices: true });
+      // Organization flags never reach a group: only the group flags apply.
+    ).toEqual({ ...NO_FLAGS, createInvoices: true });
     // Organization scope ignores the group flags.
     expect(
       await loadEffectivePermissions(prisma, {
@@ -646,13 +647,14 @@ describe("RP0-22 effective permissions loader", () => {
       data: { readInvoices: true },
     });
     const other = await makeGroup(s.org.id, "Other");
+    // The organization flag does not reach a group the user is not in.
     expect(
       await loadEffectivePermissions(prisma, {
         userId: s.member.id,
         organizationId: s.org.id,
         groupId: other.id,
       }),
-    ).toEqual({ ...NO_FLAGS, readInvoices: true });
+    ).toEqual(NO_FLAGS);
 
     await prisma.user.update({
       where: { id: s.member.id },

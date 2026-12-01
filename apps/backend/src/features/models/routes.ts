@@ -23,7 +23,7 @@ import type { ModelsService } from "./services.js";
 
 const TAG = "Models";
 const NOT_AVAILABLE =
-  "the organization does not exist, the actor is not a member (the platform administrator has no implicit membership), the group is not of the organization, or the organization's Models section (mlEnabled) is off; all answer the same body";
+  "the organization does not exist, the actor is not a member (the platform administrator has no implicit membership), the group is not of the organization, the actor is neither a member of the group nor an organization ADMIN (organization flags never reach a group), or the organization's Models section (mlEnabled) is off; all answer the same body";
 const SESSION_ONLY =
   "An API token (Bearer) cannot call this operation: Authorization headers are rejected with 401";
 const UNAVAILABLE =
@@ -54,7 +54,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor lacks the effective read of models (readModels or deployModels) in the context",
+          "the actor lacks the effective read of models (readModels or deployModels) in the context and is not an organization ADMIN (an ADMIN reads every context of its organization, read-only)",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         503: unavailableOrRetryableResponse(UNAVAILABLE),
@@ -79,7 +79,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor lacks the effective read of models (readModels or deployModels) in the context",
+          "the actor lacks the effective read of models (readModels or deployModels) in the context and is not an organization ADMIN (an ADMIN reads every context of its organization, read-only)",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         503: unavailableOrRetryableResponse(UNAVAILABLE),
@@ -105,7 +105,7 @@ export function createModelsOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or, below that, the effective read of models",
+          "the actor lacks deployModels in the context (organization flag in the organization, group membership flag in a group; the ADMIN role never grants it) or, below that, the effective read of models",
         ),
         404: notFoundResponse(NOT_AVAILABLE),
         409: errorResponse(
@@ -136,7 +136,7 @@ export function createModelsOperations(
         400: validationResponse("invalid body or context query"),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or the effective read of models",
+          "the actor lacks deployModels in the context (organization flag in the organization, group membership flag in a group; the ADMIN role never grants it) or the effective read of models",
         ),
         404: notFoundResponse(
           `${NOT_AVAILABLE}; or the deployment does not exist in exactly this context (another organization or group, or a malformed id)`,
@@ -165,7 +165,7 @@ export function createModelsOperations(
         400: validationResponse("invalid context query"),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "the actor lacks deployModels in the context (organization flag, or organization OR group flag in a group) or the effective read of models",
+          "the actor lacks deployModels in the context (organization flag in the organization, group membership flag in a group; the ADMIN role never grants it) or the effective read of models",
         ),
         404: notFoundResponse(
           `${NOT_AVAILABLE}; or the deployment does not exist in exactly this context`,

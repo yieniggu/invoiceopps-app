@@ -340,7 +340,25 @@ describe("readModels in the permissions API (MLOPS-08 AC-07)", () => {
       readModels: false,
     });
     expect(membership.groups[0].permissions.readModels).toBe(false);
+    // Organization flags never reach a group: effective follows the group flags.
     expect(membership.groups[0].effective).toMatchObject({
+      deployModels: false,
+      readModels: false,
+    });
+
+    // Write implies read in the effective permissions of the group.
+    await prisma.groupMembership.update({
+      where: { groupId_userId: { groupId: s.group.id, userId: s.member.id } },
+      data: { deployModels: true, readModels: false },
+    });
+    const regranted = await f.call(
+      "get",
+      "/auth/profile",
+      await f.cookieFor(s.member),
+    );
+    const group = regranted.body.profile.memberships[0].groups[0];
+    expect(group.permissions.readModels).toBe(false);
+    expect(group.effective).toMatchObject({
       deployModels: true,
       readModels: true,
     });

@@ -102,11 +102,12 @@ describe("RP0-07 GET /organizations/{organizationId}/groups", () => {
       return { ...s, other, reader, cookie: await cookieFor(reader) };
     }
 
-    it("lists every group, with the same group DTO and no member data, to a USER with organization read", async () => {
+    it("lists only own groups, with the group DTO and no member data, to a USER with organization read (organization flags never reach a group)", async () => {
       const s = await scenario();
       const second = await makeGroup(s.org.id, "Zeta");
       const reader = await makeUser("Org Reader");
       await join(reader.id, s.org.id, "USER", ORG_READ);
+      await addToGroup(second.id, reader.id, s.org.id, NO_FLAGS);
 
       const response = await call(
         "get",
@@ -117,12 +118,6 @@ describe("RP0-07 GET /organizations/{organizationId}/groups", () => {
       expect(response.status).toBe(200);
       expect(response.body.groups).toEqual([
         {
-          id: s.group.id,
-          organizationId: s.org.id,
-          name: "Finance",
-          description: null,
-        },
-        {
           id: second.id,
           organizationId: s.org.id,
           name: "Zeta",
@@ -132,7 +127,7 @@ describe("RP0-07 GET /organizations/{organizationId}/groups", () => {
       expect(Object.keys(response.body)).toEqual(["groups"]);
     });
 
-    it("reports a group count equal to the list length for an organization reader (CR-335)", async () => {
+    it("reports a group count equal to the (own-groups) list length for an organization reader (CR-335)", async () => {
       const s = await readerScenario(ORG_READ);
       await makeGroup(s.org.id, "Omega");
 
@@ -140,7 +135,7 @@ describe("RP0-07 GET /organizations/{organizationId}/groups", () => {
       const summary = await call("get", `/organizations/${s.org.id}`, s.cookie);
 
       expect(list.status).toBe(200);
-      expect(list.body.groups).toHaveLength(3);
+      expect(list.body.groups).toHaveLength(1);
       expect(summary.status).toBe(200);
       expect(summary.body.summary.groupCount).toBe(list.body.groups.length);
     });
@@ -219,11 +214,11 @@ describe("RP0-07 GET /organizations/{organizationId}/groups", () => {
       expect(response.body.error.code).toBe("ONBOARDING_REQUIRED");
     });
 
-    it("reduces the list on the next request after the organization read is revoked", async () => {
+    it("keeps the own-groups list unchanged when the organization read is revoked", async () => {
       const s = await readerScenario(ORG_READ);
       expect(
         idsOf((await call("get", groupsPath(s.org.id), s.cookie)).body),
-      ).toHaveLength(2);
+      ).toEqual([s.other.id]);
 
       const revoke = await call(
         "put",

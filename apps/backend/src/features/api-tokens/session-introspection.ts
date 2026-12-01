@@ -1,7 +1,11 @@
 import type { RequestHandler } from "express";
 import { z } from "zod";
 
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import {
+  OrganizationRole,
+  type Prisma,
+  type PrismaClient,
+} from "../../generated/prisma/client.js";
 import { ApiError, parseWith } from "../../http/errors.js";
 import { logEvent } from "../../http/logging.js";
 import {
@@ -57,10 +61,12 @@ export interface SessionIntrospectionService {
    * `mlflowAccessOf`; an organization with the Models section off, mlEnabled,
    * offers none). Contexts are recomputed on every call, so a revoked flag
    * disappears at the next introspection: the organization when the
-   * organization flags grant read, and every group of the organization where
-   * the organization OR the group flags grant read (an organization flag
-   * applies to all its groups). Each context carries `canWrite`. Every other
-   * case is the same `{ active: false }`.
+   * organization flags grant read, and each group the user is a member of
+   * whose own flags grant read (organization flags never reach a group). An
+   * organization ADMIN additionally reads (CR-009, read-only) its
+   * organization and every group of it. Each context carries `canWrite`, which
+   * only the flags of that context grant. Every other case is the same
+   * `{ active: false }`.
    */
   introspect(sessionToken: string): Promise<SessionIntrospectResult>;
 }
@@ -74,6 +80,7 @@ export const MLFLOW_USER_SELECT = {
     where: { organization: { enabled: true, mlEnabled: true } },
     orderBy: [{ organizationId: "asc" }],
     select: {
+      role: true,
       readModels: true,
       deployModels: true,
       organization: {
@@ -84,8 +91,7 @@ export const MLFLOW_USER_SELECT = {
       },
       // Only the groups the user belongs to are loaded here. The full group
       // list of an organization is loaded separately, and only for the
-      // organizations where the user has effective organization read
-      // (`loadOrganizationGroups`).
+      // organizations the user administers (`loadOrganizationGroups`).
       groupMemberships: {
         select: {
           groupId: true,
@@ -103,19 +109,48 @@ export type MlflowUserState = Prisma.UserGetPayload<{
 }>;
 
 /**
- * Most groups of one organization offered as contexts to a user whose
- * organization flags grant read. Beyond it the list is truncated in a stable
- * order (name, then id) and a `mlflow_org_groups_truncated` warning is logged;
+ * Most groups of one organization offered as read-only contexts to an
+ * organization ADMIN. Beyond it the list is truncated in a stable
+ * order (name, then id) and a `mlflow_org_groups_truncated` warning is logged
+ * (once per organization per window);
  * introspection never fails because of it.
  */
 export const MLFLOW_ORG_GROUPS_CAP = 200;
+
+/**
+ * The truncation warning is logged at most once per organization in this
+ * window (introspection of an ADMIN is frequent, the cap does not change
+ * between calls). In memory and per process; expired entries are pruned on
+ * each check, so the map holds at most the organizations warned about within
+ * the window.
+ */
+export const MLFLOW_TRUNCATION_LOG_WINDOW_MS = 10 * 60 * 1000;
+
+const truncationLoggedAt = new Map<string, number>();
+
+/** Test hook: forgets which organizations were already warned about. */
+export function resetMlflowTruncationLog() {
+  truncationLoggedAt.clear();
+}
+
+/** True (and records it) when the organization was not warned about in the window. */
+function shouldLogTruncation(organizationId: string, nowMs: number) {
+  for (const [id, at] of truncationLoggedAt) {
+    if (nowMs - at >= MLFLOW_TRUNCATION_LOG_WINDOW_MS) {
+      truncationLoggedAt.delete(id);
+    }
+  }
+  if (truncationLoggedAt.has(organizationId)) return false;
+  truncationLoggedAt.set(organizationId, nowMs);
+  return true;
+}
 
 export interface OrganizationGroup {
   id: string;
   name: string;
 }
 
-/** Groups to offer per organization id, for organizations with organization read. */
+/** Groups to offer per organization id, for organizations the user administers. */
 export type OrganizationGroups = ReadonlyMap<
   string,
   readonly OrganizationGroup[]
@@ -126,10 +161,15 @@ interface ModelsFlags {
   deployModels: boolean;
 }
 
-/** The effective models access of a context, from the same resolver as everywhere. */
+/**
+ * The effective models access of a context, from the same resolver as
+ * everywhere: the organization flags for the organization, the group
+ * membership flags for a group (nothing without a membership).
+ */
 function effectiveModelsAccess(
   organization: ModelsFlags,
   group: ModelsFlags | null,
+  scope: "organization" | "group",
 ) {
   const effective = resolveEffectivePermissions({
     organizationEnabled: true,
@@ -140,7 +180,7 @@ function effectiveModelsAccess(
     groupMembership: group && {
       permissions: { ...NO_INVOICE_PERMISSIONS, ...pickFlags(group) },
     },
-    scope: group ? "group" : "organization",
+    scope,
   });
   return { read: effective.readModels, write: effective.deployModels };
 }
@@ -177,37 +217,48 @@ function withMemberGroups(
   return extra.length === 0 ? capped : [...capped, ...extra];
 }
 
-function hasOrganizationRead(user: MlflowUserState) {
-  return user.memberships.filter(
-    (membership) => effectiveModelsAccess(membership, null).read,
-  );
-}
+const administers = (membership: MlflowUserState["memberships"][number]) =>
+  membership.role === OrganizationRole.ADMIN;
 
 /**
- * Loads the groups of the organizations where the user has effective
- * organization read (the only case where groups beyond their own memberships
- * become reachable), at most `MLFLOW_ORG_GROUPS_CAP` per organization, ordered
- * by name then id. A user without organization read costs no group query.
+ * Loads the groups of the organizations the user administers (the only case
+ * where groups beyond their own memberships become reachable, read-only), at
+ * most `MLFLOW_ORG_GROUPS_CAP` per organization, ordered by name then id. A
+ * user who administers no organization costs no group query.
  */
 export async function loadOrganizationGroups(
-  prisma: Pick<PrismaClient, "group">,
+  prisma: { group: Pick<PrismaClient["group"], "findMany" | "count"> },
   user: MlflowUserState,
+  now: () => number = Date.now,
 ): Promise<OrganizationGroups> {
   const result = new Map<string, readonly OrganizationGroup[]>();
   if (user.disabledAt || user.mustChangePassword) return result;
-  const readable = hasOrganizationRead(user);
   await Promise.all(
-    readable.map(async ({ organization }) => {
+    user.memberships.filter(administers).map(async ({ organization }) => {
       const rows = await prisma.group.findMany({
         where: { organizationId: organization.id },
         orderBy: [{ name: "asc" }, { id: "asc" }],
         take: MLFLOW_ORG_GROUPS_CAP + 1,
         select: { id: true, name: true },
       });
-      if (rows.length > MLFLOW_ORG_GROUPS_CAP) {
+      if (
+        rows.length > MLFLOW_ORG_GROUPS_CAP &&
+        shouldLogTruncation(organization.id, now())
+      ) {
+        // Observable truncation: how many contexts the ADMIN does not get
+        // (one count, only when the cap is exceeded and the organization was
+        // not warned about in the last window). The cap is documented in the
+        // README; the member groups of the user are never cut.
+        const total = await prisma.group.count({
+          where: { organizationId: organization.id },
+        });
         logEvent("warn", "mlflow_org_groups_truncated", {
+          feature: "mlflow",
           organizationId: organization.id,
+          targetUserId: user.id,
           threshold: MLFLOW_ORG_GROUPS_CAP,
+          totalCount: total,
+          hiddenCount: total - MLFLOW_ORG_GROUPS_CAP,
         });
       }
       result.set(organization.id, rows.slice(0, MLFLOW_ORG_GROUPS_CAP));
@@ -218,13 +269,13 @@ export async function loadOrganizationGroups(
 
 /**
  * The contexts of an eligible user, each with `canWrite`; empty for a disabled
- * or onboarding user. Only contexts with effective read are listed: the
- * organization, and the groups of it: every group of the organization when the
- * organization flags grant read (`organizationGroups`, loaded by
- * `loadOrganizationGroups`, capped; the user's own member groups are added
- * to it), otherwise only the member groups whose own flags
- * grant read. Without `organizationGroups` only member groups are considered,
- * which is all the "does this user have any access" checks need.
+ * or onboarding user. Only readable contexts are listed: the organization when
+ * its flags grant read, and the member groups whose own flags grant read. An
+ * organization ADMIN reads its organization and every group of it
+ * (`organizationGroups`, loaded by `loadOrganizationGroups`, capped; the
+ * user's own member groups are added to it), with `canWrite` still from the
+ * flags of each context. Without `organizationGroups` only member groups are
+ * considered, which is all the "does this user have any access" checks need.
  */
 export function mlflowContextsOf(
   user: MlflowUserState,
@@ -234,8 +285,13 @@ export function mlflowContextsOf(
   if (user.disabledAt || user.mustChangePassword) return contexts;
   for (const membership of user.memberships) {
     const { organization } = membership;
-    const organizationAccess = effectiveModelsAccess(membership, null);
-    if (organizationAccess.read) {
+    const administrator = administers(membership);
+    const organizationAccess = effectiveModelsAccess(
+      membership,
+      null,
+      "organization",
+    );
+    if (organizationAccess.read || administrator) {
       contexts.push({
         organizationId: organization.id,
         groupId: null,
@@ -247,7 +303,7 @@ export function mlflowContextsOf(
       membership.groupMemberships.map((row) => [row.groupId, row]),
     );
     const memberGroups = membership.groupMemberships.map((row) => row.group);
-    const candidates: readonly OrganizationGroup[] = organizationAccess.read
+    const candidates: readonly OrganizationGroup[] = administrator
       ? withMemberGroups(
           organizationGroups.get(organization.id) ?? [],
           memberGroups,
@@ -257,8 +313,9 @@ export function mlflowContextsOf(
       const access = effectiveModelsAccess(
         membership,
         flagsByGroup.get(group.id) ?? null,
+        "group",
       );
-      if (!access.read) continue;
+      if (!access.read && !administrator) continue;
       contexts.push({
         organizationId: organization.id,
         groupId: group.id,

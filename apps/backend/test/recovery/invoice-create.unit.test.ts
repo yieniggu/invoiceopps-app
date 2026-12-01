@@ -56,7 +56,13 @@ function preflightReads(
       findUnique: vi.fn(async () => (member ? permissions : null)),
     },
     group: { findFirst: vi.fn(async () => ({ id: GROUP_ID })) },
-    groupMembership: { findFirst: vi.fn(async () => null) },
+    // The invoice is created in a group: the actor is a member of it and the
+    // group's own flags decide (organization flags never reach a group).
+    groupMembership: {
+      findFirst: vi.fn(async () =>
+        member ? { id: "gm1", ...permissions } : null,
+      ),
+    },
   };
 }
 

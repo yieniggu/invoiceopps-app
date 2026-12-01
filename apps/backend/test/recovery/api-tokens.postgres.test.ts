@@ -273,10 +273,9 @@ describe("RP0-16 emission authority (AC-07)", () => {
     expect(beyond.status).toBe(403);
   });
 
-  // Effective permission in a group is organization OR group. Group membership
-  // is NOT required to emit a group token when the organization flags cover
-  // the requested scopes (single assumption of the plan, isolated here).
-  it("lets organization-level flags cover a group token without group membership", async () => {
+  // Old contract (organization flags covered a group token without membership)
+  // changed: organization flags never reach a group.
+  it("answers 404 for a group token of a non-member even when the organization flags cover the scopes", async () => {
     const { s, cookie } = await flaggedScenario(READ_CREATE);
 
     const response = await emit(
@@ -284,8 +283,20 @@ describe("RP0-16 emission authority (AC-07)", () => {
       requestBody(s, { groupId: s.group.id, scopes: ["invoices:read"] }),
     );
 
-    expect(response.status).toBe(201);
-    expect(response.body.token.groupId).toBe(s.group.id);
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("NOT_FOUND");
+    expect(await tokenRows(s.member.id)).toHaveLength(0);
+  });
+
+  it("answers 403 to an organization ADMIN who is not a member of the group", async () => {
+    const { s } = await flaggedScenario(READ_CREATE);
+    const response = await emit(
+      await cookieFor(s.admin),
+      requestBody(s, { groupId: s.group.id, scopes: ["invoices:read"] }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await tokenRows(s.admin.id)).toHaveLength(0);
   });
 
   it("answers 404 for a group outside the organization or missing", async () => {
@@ -459,6 +470,34 @@ describe("RP0-16 GET /api/v1/api-tokens (AC-11, SUP-3)", () => {
     expect(anonymous.status).toBe(401);
   });
 
+  it("leaves revoked tokens out of the page and the total with includeRevoked=false (AC-20)", async () => {
+    const { s, cookie } = await flaggedScenario();
+    const live = await seedApiToken(prisma, {
+      userId: s.member.id,
+      organizationId: s.org.id,
+    });
+    for (let index = 0; index < 2; index += 1) {
+      await seedApiToken(prisma, {
+        userId: s.member.id,
+        organizationId: s.org.id,
+        revokedAt: new Date(),
+      });
+    }
+    const base = `/api-tokens?organizationId=${s.org.id}`;
+
+    const hidden = await call("get", `${base}&includeRevoked=false`, cookie);
+    const shown = await call("get", `${base}&includeRevoked=true`, cookie);
+    const byDefault = await call("get", base, cookie);
+
+    expect(hidden.status).toBe(200);
+    expect(hidden.body).toMatchObject({ total: 1 });
+    expect(hidden.body.items.map((item: { id: string }) => item.id)).toEqual([
+      live.id,
+    ]);
+    expect(shown.body.total).toBe(3);
+    expect(byDefault.body.total).toBe(3);
+  });
+
   it("answers 400 for a malformed query", async () => {
     const { cookie } = await flaggedScenario();
 
@@ -466,6 +505,7 @@ describe("RP0-16 GET /api/v1/api-tokens (AC-11, SUP-3)", () => {
       "organizationId=nope",
       "",
       `organizationId=${MISSING}&page=0`,
+      `organizationId=${MISSING}&includeRevoked=no`,
     ]) {
       expect((await call("get", `/api-tokens?${query}`, cookie)).status).toBe(
         400,

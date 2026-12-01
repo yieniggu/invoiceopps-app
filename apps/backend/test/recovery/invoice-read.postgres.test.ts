@@ -99,6 +99,7 @@ let g1: { id: string };
 let g2: { id: string };
 let gB: { id: string };
 let orgReader: TestUser;
+let orgOnlyReader: TestUser;
 let g1Reader: TestUser;
 let noRead: TestUser;
 let hiddenMember: TestUser;
@@ -107,7 +108,12 @@ let creator: TestUser;
 let platform: TestUser;
 let platformCookie: string;
 let cookies: Record<
-  "orgReader" | "g1Reader" | "noRead" | "hiddenMember" | "outsider",
+  | "orgReader"
+  | "orgOnlyReader"
+  | "g1Reader"
+  | "noRead"
+  | "hiddenMember"
+  | "outsider",
   string
 >;
 // Seeded rows, by name.
@@ -123,18 +129,32 @@ beforeAll(async () => {
   g1 = await makeGroup(orgA.id, "G1");
   g2 = await makeGroup(orgA.id, "G2");
   gB = await makeGroup(orgB.id, "GB");
-  [orgReader, g1Reader, noRead, hiddenMember, outsider, creator] =
-    await Promise.all([
-      makeUser("Org Reader"),
-      makeUser("G1 Reader"),
-      makeUser("No Read"),
-      makeUser("Hidden Member"),
-      makeUser("Outsider"),
-      makeUser("Creator"),
-    ]);
+  [
+    orgReader,
+    orgOnlyReader,
+    g1Reader,
+    noRead,
+    hiddenMember,
+    outsider,
+    creator,
+  ] = await Promise.all([
+    makeUser("Org Reader"),
+    makeUser("Org Only Reader"),
+    makeUser("G1 Reader"),
+    makeUser("No Read"),
+    makeUser("Hidden Member"),
+    makeUser("Outsider"),
+    makeUser("Creator"),
+  ]);
   await join(creator.id, orgA.id, "ADMIN", ALL_FLAGS);
   await join(creator.id, orgB.id, "ADMIN", ALL_FLAGS);
   await join(orgReader.id, orgA.id, "USER", READ_ONLY);
+  // Organization flags never reach a group: the wide reader reads the groups
+  // through its own memberships of G1 and G2.
+  await addToGroup(g1.id, orgReader.id, orgA.id, READ_ONLY);
+  await addToGroup(g2.id, orgReader.id, orgA.id, READ_ONLY);
+  // Organization read only, member of no group.
+  await join(orgOnlyReader.id, orgA.id, "USER", READ_ONLY);
   // Group-level read only: no organization flags, member of G1.
   await join(g1Reader.id, orgA.id, "USER", NO_FLAGS);
   await addToGroup(g1.id, g1Reader.id, orgA.id, READ_ONLY);
@@ -224,6 +244,7 @@ beforeAll(async () => {
 
   cookies = {
     orgReader: await cookieFor(orgReader),
+    orgOnlyReader: await cookieFor(orgOnlyReader),
     g1Reader: await cookieFor(g1Reader),
     noRead: await cookieFor(noRead),
     hiddenMember: await cookieFor(hiddenMember),
@@ -263,18 +284,51 @@ describe("RP0-11 list by organization (AC-01)", () => {
     expect(idsOf(response.body)).not.toContain(row.X1);
   });
 
-  it("answers 403 FORBIDDEN to an organization member without organization read", async () => {
-    for (const cookie of [
-      cookies.noRead,
-      cookies.hiddenMember,
-      // Group-level read does not grant the organization-wide listing.
-      cookies.g1Reader,
-    ]) {
+  it("answers 403 FORBIDDEN to an organization member without any readable scope", async () => {
+    for (const cookie of [cookies.noRead, cookies.hiddenMember]) {
       const response = await listAs(cookie, { organizationId: orgA.id });
 
       expect(response.status).toBe(403);
       expect(response.body.error.code).toBe("FORBIDDEN");
     }
+  });
+
+  // Old contract (group-level read was forbidden in the unscoped listing)
+  // changed: the listing is the union of the readable scopes.
+  it("lists only the member groups with group read to a reader without organization read", async () => {
+    const response = await listAs(cookies.g1Reader, {
+      organizationId: orgA.id,
+    });
+
+    expect(response.status).toBe(200);
+    expect(sorted(idsOf(response.body))).toEqual(sorted([row.A1, row.A2]));
+    expect(response.body.total).toBe(2);
+  });
+
+  // Organization flags never reach a group: organization read alone lists the
+  // organization scope and no group invoice.
+  it("lists only the organization scope to an organization reader that is in no group", async () => {
+    const response = await listAs(cookies.orgOnlyReader, {
+      organizationId: orgA.id,
+    });
+
+    expect(response.status).toBe(200);
+    expect(sorted(idsOf(response.body))).toEqual(
+      sorted([row.O1, row.O2, row.O3]),
+    );
+    expect(response.body.total).toBe(3);
+  });
+
+  it("lists every invoice to a session ADMIN even with every flag false and in no group", async () => {
+    const admin = await makeUser("List Admin");
+    await join(admin.id, orgA.id, "ADMIN", NO_FLAGS);
+
+    const response = await listAs(await cookieFor(admin), {
+      organizationId: orgA.id,
+    });
+
+    expect(response.status).toBe(200);
+    expect(sorted(idsOf(response.body))).toEqual(sorted(ACTIVE_A()));
   });
 
   it("answers 404 NOT_FOUND to a non-member and for an unknown organization", async () => {
@@ -528,7 +582,7 @@ describe("CR-009 read-only widening for administrators", () => {
 });
 
 describe("RP0-11 list by group (AC-02)", () => {
-  it("returns only the invoices of that group to an organization reader", async () => {
+  it("returns only the invoices of that group to a reader who is a member of it", async () => {
     const response = await listAs(cookies.orgReader, {
       organizationId: orgA.id,
       groupId: g1.id,
@@ -537,6 +591,17 @@ describe("RP0-11 list by group (AC-02)", () => {
     expect(response.status).toBe(200);
     expect(sorted(idsOf(response.body))).toEqual(sorted([row.A1, row.A2]));
     expect(response.body.total).toBe(2);
+  });
+
+  // Organization flags never reach a group.
+  it("answers 404 to an organization reader that is not a member of the group", async () => {
+    const response = await listAs(cookies.orgOnlyReader, {
+      organizationId: orgA.id,
+      groupId: g1.id,
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("NOT_FOUND");
   });
 
   it("lets a group-level reader list its group", async () => {
@@ -1121,12 +1186,26 @@ describe("RP0-11 groupName in the read DTO", () => {
     expect(names[row.B1!]).toBe("G2");
   });
 
-  it("names the group to a reader who is not a member of it (organization read)", async () => {
-    // orgReader has no group membership at all.
+  // Old contract (organization read named the group to a non-member) changed:
+  // organization flags never reach a group, only an ADMIN reads it read-only.
+  it("answers 404 to an organization reader who is not a member of the group", async () => {
     const response = await call(
       "get",
       `/invoices/${row.B1}?organizationId=${orgA.id}`,
-      cookies.orgReader,
+      cookies.orgOnlyReader,
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.body.invoice).toBeUndefined();
+  });
+
+  it("names the group to a session ADMIN who is not a member of it", async () => {
+    const admin = await makeUser("Names Admin");
+    await join(admin.id, orgA.id, "ADMIN", NO_FLAGS);
+    const response = await call(
+      "get",
+      `/invoices/${row.B1}?organizationId=${orgA.id}`,
+      await cookieFor(admin),
     );
 
     expect(response.status).toBe(200);
@@ -1161,6 +1240,7 @@ describe("RP0-11 Location of the create resolves to the same invoice (CR-320)", 
         },
         data: CREATE_AND_READ,
       });
+      await addToGroup(s.group.id, s.member.id, s.org.id, CREATE_AND_READ);
       const cookie = await cookieFor(s.member);
 
       const created = await call("post", "/invoices", cookie, {

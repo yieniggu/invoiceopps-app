@@ -52,7 +52,7 @@ export const AuthProfileSchema = z
             }),
             effective: InvoicePermissionsSchema.meta({
               description:
-                "Organization flags OR group flags (all false while the organization is disabled or onboarding is pending). Presentation only: the server decides.",
+                "The group membership flags only, organization flags never reach a group; readModels also true when deployModels is (all false while the organization is disabled or onboarding is pending). Presentation only: the server decides.",
             }),
           }),
         ),

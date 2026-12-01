@@ -46,6 +46,9 @@ export interface LogFields {
   quarantinedCount?: number;
   unloadedCount?: number;
   reloadedCount?: number;
+  /** MLflow contexts of an ADMIN cut by the per-organization cap: totals only. */
+  totalCount?: number;
+  hiddenCount?: number;
 }
 
 export function logEvent(

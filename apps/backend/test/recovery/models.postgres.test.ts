@@ -227,11 +227,19 @@ describe("MLOPS-05 org flag and authorization", () => {
 
   it("answers 403 without deployModels (a reader's list stays readable) and no role grants it", async () => {
     const s = await team();
-    // An ADMIN without flags cannot even read: no role grants any models flag.
+    // An ADMIN without flags reads every context, but no role grants deploy.
     expect(
       (await f.call("get", `/deployments?${ctx(s.org.id)}`, s.adminCookie))
         .status,
-    ).toBe(403);
+    ).toBe(200);
+    const adminDeploy = await f.call(
+      "post",
+      "/deployments",
+      s.adminCookie,
+      deployBody(s.org.id),
+    );
+    expect(adminDeploy.status).toBe(403);
+    expect(adminDeploy.body.error.code).toBe("FORBIDDEN");
     for (const cookie of [s.memberCookie]) {
       const post = await f.call(
         "post",
@@ -339,7 +347,7 @@ describe("MLOPS-05 org flag and authorization", () => {
     expect(modelApi.calls).toEqual([]);
   });
 
-  it("answers 404 for a group of another organization and, in this one, 403 without any models flag", async () => {
+  it("answers 404 for a group of another organization and, in this one, 404 to a non-member and 403 to a member without any models flag", async () => {
     const s = await team();
     const other = await team();
     const foreignGroup = await f.makeGroup(other.org.id);
@@ -352,9 +360,21 @@ describe("MLOPS-05 org flag and authorization", () => {
         )
       ).status,
     ).toBe(404);
-    // A member of the organization with no models flag at all.
+    // A member of the organization with no models flag at all, not in the
+    // group: the group is invisible to it.
     const bare = await f.makeUser("Bea Bare");
     await f.join(bare.id, s.org.id, "USER");
+    expect(
+      (
+        await f.call(
+          "get",
+          `/deployments?${ctx(s.org.id, s.group.id)}`,
+          await f.cookieFor(bare),
+        )
+      ).status,
+    ).toBe(404);
+    // A member of the group with no models flag is forbidden there.
+    await f.addToGroup(s.group.id, bare.id, s.org.id);
     expect(
       (
         await f.call(
@@ -366,16 +386,40 @@ describe("MLOPS-05 org flag and authorization", () => {
     ).toBe(403);
   });
 
-  it("applies the organization flags to every group, with or without a group membership (MLOPS-08 D2)", async () => {
+  // Old contract (organization flags applied to every group, MLOPS-08 D2)
+  // changed: organization flags never reach a group.
+  it("keeps the organization flags out of every group: non-members get 404 and an ADMIN reads every group read-only", async () => {
     const s = await team();
-    // The deployer (organization write) is not in the group; the reader
-    // (organization read) neither.
+    // The deployer (organization write) and the reader (organization read) are
+    // not in the group.
+    for (const cookie of [s.memberCookie, s.deployerCookie]) {
+      expect(
+        (
+          await f.call(
+            "get",
+            `/deployments?${ctx(s.org.id, s.group.id)}`,
+            cookie,
+          )
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await f.call(
+            "post",
+            "/deployments",
+            cookie,
+            deployBody(s.org.id, { groupId: s.group.id }),
+          )
+        ).status,
+      ).toBe(404);
+    }
+    // The ADMIN reads the group without being a member, but cannot deploy.
     expect(
       (
         await f.call(
           "get",
           `/deployments?${ctx(s.org.id, s.group.id)}`,
-          s.memberCookie,
+          s.adminCookie,
         )
       ).status,
     ).toBe(200);
@@ -384,11 +428,15 @@ describe("MLOPS-05 org flag and authorization", () => {
         await f.call(
           "post",
           "/deployments",
-          s.memberCookie,
+          s.adminCookie,
           deployBody(s.org.id, { groupId: s.group.id }),
         )
       ).status,
     ).toBe(403);
+    // Only the own group flag lets the deployer deploy there.
+    await f.addToGroup(s.group.id, s.deployer.id, s.org.id, {
+      deployModels: true,
+    });
     expect(
       (
         await f.call(
@@ -455,7 +503,9 @@ describe("MLOPS-05 org flag and authorization", () => {
 
   it("answers 404 for a deployment id of another context, never revealing it", async () => {
     const s = await team();
-    await f.addToGroup(s.group.id, s.deployer.id, s.org.id);
+    await f.addToGroup(s.group.id, s.deployer.id, s.org.id, {
+      deployModels: true,
+    });
     const other = await team();
     const created = await f.call(
       "post",
@@ -535,7 +585,9 @@ describe("MLOPS-05 org flag and authorization", () => {
 describe("MLOPS-05 registered models", () => {
   it("reads the workspace derived from the context, with the service identity", async () => {
     const s = await team();
-    await f.addToGroup(s.group.id, s.member.id, s.org.id);
+    await f.addToGroup(s.group.id, s.member.id, s.org.id, {
+      readModels: true,
+    });
     gateway.versions.set(`org-${s.org.id}`, [
       {
         name: "invoice-risk",
@@ -697,7 +749,9 @@ describe("MLOPS-05 deploy", () => {
 
   it("deploys into a group scope with the group workspace", async () => {
     const s = await team();
-    await f.addToGroup(s.group.id, s.deployer.id, s.org.id);
+    await f.addToGroup(s.group.id, s.deployer.id, s.org.id, {
+      deployModels: true,
+    });
     const response = await f.call(
       "post",
       "/deployments",
@@ -829,7 +883,9 @@ describe("MLOPS-05 deploy", () => {
     );
 
     // Another scope has its own budget.
-    await f.addToGroup(s.group.id, s.deployer.id, s.org.id);
+    await f.addToGroup(s.group.id, s.deployer.id, s.org.id, {
+      deployModels: true,
+    });
     const group = await f.call(
       "post",
       "/deployments",
@@ -934,7 +990,9 @@ describe("MLOPS-05 deploy", () => {
     );
 
     // Another scope is unaffected.
-    await f.addToGroup(s.group.id, s.deployer.id, s.org.id);
+    await f.addToGroup(s.group.id, s.deployer.id, s.org.id, {
+      deployModels: true,
+    });
     expect(
       (
         await f.call(

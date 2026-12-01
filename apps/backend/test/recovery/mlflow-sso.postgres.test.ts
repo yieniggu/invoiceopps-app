@@ -202,6 +202,39 @@ describe("MLflow SSO handoff against PostgreSQL", () => {
     ]);
   });
 
+  it("lets an organization ADMIN without any flag through, reading the organization and every group read-only (CR-904)", async () => {
+    const s = await scenario();
+    await prisma.organizationMembership.update({
+      where: {
+        userId_organizationId: { userId: s.admin.id, organizationId: s.org.id },
+      },
+      data: { readModels: false, deployModels: false },
+    });
+    const cookie = await cookieFor(s.admin);
+
+    const response = await authorize(cookie);
+    expect(response.status).toBe(302);
+    const exchanged = await exchange(codeOf(response));
+    expect(exchanged.body.active).toBe(true);
+    const resolved = await introspect(exchanged.body.sessionToken as string);
+
+    expect(resolved.body.active).toBe(true);
+    expect(resolved.body.contexts).toEqual([
+      {
+        organizationId: s.org.id,
+        groupId: null,
+        label: s.org.name,
+        canWrite: false,
+      },
+      {
+        organizationId: s.org.id,
+        groupId: s.group.id,
+        label: `${s.org.name} / Finance`,
+        canWrite: false,
+      },
+    ]);
+  });
+
   it("makes a code single use, including under concurrent exchanges", async () => {
     const { cookie } = await memberWithSession();
     const code = codeOf(await authorize(cookie));

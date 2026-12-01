@@ -111,6 +111,9 @@ async function world(options: { mlEnabled?: boolean } = {}) {
     },
     data: ALL_FLAGS,
   });
+  // Organization flags never reach a group: the member acts in the group
+  // through its own membership.
+  await f.addToGroup(s.group.id, s.member.id, s.org.id, ALL_FLAGS);
   return {
     ...s,
     memberCookie: await f.cookieFor(s.member),
@@ -1211,6 +1214,7 @@ describe("MLOPS-06 reading predictions", () => {
       },
       data: { readInvoices: true },
     });
+    await f.addToGroup(s.group.id, s.member.id, s.org.id, ALL_FLAGS);
     await prisma.organization.update({
       where: { id: s.org.id },
       data: { mlEnabled: false },

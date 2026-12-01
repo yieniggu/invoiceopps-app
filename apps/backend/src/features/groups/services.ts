@@ -7,8 +7,8 @@ import {
   SERIALIZABLE,
 } from "../../transactions.js";
 import {
+  organizationGroupVisibility,
   requireOrganizationAdmin,
-  resolveGroupVisibility,
 } from "../orgs/authority.js";
 import {
   NO_INVOICE_PERMISSIONS,
@@ -142,7 +142,7 @@ export function createGroupService(prisma: PrismaClient): GroupService {
         () =>
           prisma.$transaction(
             async (transaction) => {
-              const visibility = await resolveGroupVisibility(
+              const visibility = await organizationGroupVisibility(
                 transaction,
                 actorUserId,
                 organizationId,

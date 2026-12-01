@@ -9,9 +9,10 @@ import { decideInvoiceDeletion } from "../../src/features/invoices/services.js";
 
 // RP0-12 decision matrix (AC-09, AC-10): who may delete which invoice, and
 // when the invoice is invisible (404) instead of forbidden (403). The pure
-// decision takes the real group of the invoice, the organization-level flags
-// (visibility of a group the actor does not belong to), the effective flags
-// of the invoice scope and whether the actor is a member of that group.
+// decision takes the real group of the invoice, the effective flags of the
+// invoice scope (the group's own flags for a group invoice: organization flags
+// never reach a group), whether the actor is a member of that group and
+// whether it is a session ADMIN (read-only visibility, CR-009).
 
 const ACTOR = "actor";
 const OTHER = "someone-else";
@@ -39,13 +40,14 @@ interface Case {
   scope: InvoiceScope;
   /** Whether the actor created the invoice. */
   own: boolean;
+  /** Session ADMIN of the organization. */
+  admin?: boolean;
 }
 
-function decide({ org, group = null, scope, own }: Case) {
+function decide({ org, group = null, scope, own, admin = false }: Case) {
   const inGroup = scope === "group";
   return decideInvoiceDeletion({
     groupId: inGroup ? GROUP : null,
-    organizationPermissions: org,
     effectivePermissions: resolveEffectivePermissions({
       organizationEnabled: true,
       onboardingComplete: true,
@@ -54,6 +56,7 @@ function decide({ org, group = null, scope, own }: Case) {
       scope,
     }),
     isGroupMember: inGroup && group !== null,
+    isAdministratorRead: admin,
     creatorUserId: own ? ACTOR : OTHER,
     actorUserId: ACTOR,
   });
@@ -127,7 +130,7 @@ describe("decideInvoiceDeletion: group invoices with a group membership (AC-09)"
     ).toBe("allowed");
   });
 
-  it("allows with the organization flag alone (organization OR group)", () => {
+  it("forbids with the organization flag alone: organization flags never reach a group", () => {
     expect(
       decide({
         org: only({ deleteOthersInvoices: true, deployModels: false }),
@@ -135,7 +138,7 @@ describe("decideInvoiceDeletion: group invoices with a group membership (AC-09)"
         scope: "group",
         own: false,
       }),
-    ).toBe("allowed");
+    ).toBe("forbidden");
   });
 
   it("keeps deleteOwn and deleteOthers independent inside a group", () => {
@@ -184,71 +187,40 @@ describe("decideInvoiceDeletion: group invoices without a group membership (AC-1
     expect(decide({ org: NONE, scope: "group", own: false })).toBe("not-found");
   });
 
-  it("is not-found when only the non-applicable delete flag is granted", () => {
-    expect(
-      decide({
-        org: only({ deleteOthersInvoices: true, deployModels: false }),
-        scope: "group",
-        own: true,
-      }),
-    ).toBe("not-found");
-    expect(
-      decide({
-        org: only({ deleteOwnInvoices: true }),
-        scope: "group",
-        own: false,
-      }),
-    ).toBe("not-found");
-  });
-
-  it("is in scope with organization read but forbidden without the applicable flag", () => {
+  it("is not-found whatever the organization flags grant", () => {
+    const ALL = only({
+      readInvoices: true,
+      createInvoices: true,
+      deleteOwnInvoices: true,
+      deleteOthersInvoices: true,
+    });
     for (const own of [true, false]) {
+      expect(decide({ org: ALL, scope: "group", own })).toBe("not-found");
       expect(
         decide({ org: only({ readInvoices: true }), scope: "group", own }),
-      ).toBe("forbidden");
+      ).toBe("not-found");
     }
-    expect(
-      decide({
-        org: only({
-          readInvoices: true,
-          deleteOthersInvoices: true,
-          deployModels: false,
-          readModels: false,
-        }),
-        scope: "group",
-        own: true,
-      }),
-    ).toBe("forbidden");
   });
 
-  it("is allowed with the applicable organization delete flag even without read", () => {
-    expect(
-      decide({
-        org: only({ deleteOwnInvoices: true }),
-        scope: "group",
-        own: true,
-      }),
-    ).toBe("allowed");
-    expect(
-      decide({
-        org: only({ deleteOthersInvoices: true, deployModels: false }),
-        scope: "group",
-        own: false,
-      }),
-    ).toBe("allowed");
+  it("is forbidden (visible, read-only) for a session ADMIN, whatever its organization flags", () => {
+    const ALL = only({ deleteOwnInvoices: true, deleteOthersInvoices: true });
+    for (const own of [true, false]) {
+      for (const org of [NONE, ALL]) {
+        expect(decide({ org, scope: "group", own, admin: true })).toBe(
+          "forbidden",
+        );
+      }
+    }
   });
 
-  it("is allowed with organization read plus the applicable flag", () => {
+  it("lets a session ADMIN who is a member delete only with the group flags", () => {
     expect(
       decide({
-        org: only({
-          readInvoices: true,
-          deleteOthersInvoices: true,
-          deployModels: false,
-          readModels: false,
-        }),
+        org: NONE,
+        group: only({ deleteOwnInvoices: true }),
         scope: "group",
-        own: false,
+        own: true,
+        admin: true,
       }),
     ).toBe("allowed");
   });
@@ -284,14 +256,9 @@ describe("decideInvoiceDeletion: exhaustive matrix against an independent oracle
               if (scope === "organization") {
                 expected = applicable(org) ? "allowed" : "forbidden";
               } else if (member) {
-                expected =
-                  applicable(org) || (group && applicable(group))
-                    ? "allowed"
-                    : "forbidden";
-              } else if (!org.readInvoices && !applicable(org)) {
-                expected = "not-found";
+                expected = group && applicable(group) ? "allowed" : "forbidden";
               } else {
-                expected = applicable(org) ? "allowed" : "forbidden";
+                expected = "not-found";
               }
 
               expect(

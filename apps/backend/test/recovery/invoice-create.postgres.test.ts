@@ -95,7 +95,10 @@ const invoiceCount = (organizationId: string) =>
 const recordCount = (organizationId: string) =>
   prisma.invoiceIdempotencyRecord.count({ where: { organizationId } });
 
-async function createdScenario(flags = CREATE_ONLY) {
+// The member gets the organization flags and, unless `grouped` is false, a
+// membership of the scenario group with the same flags: organization flags
+// never reach a group, so group creates need the group membership.
+async function createdScenario(flags = CREATE_ONLY, grouped = true) {
   const s = await scenario();
   await prisma.organizationMembership.update({
     where: {
@@ -103,6 +106,7 @@ async function createdScenario(flags = CREATE_ONLY) {
     },
     data: flags,
   });
+  if (grouped) await addToGroup(s.group.id, s.member.id, s.org.id, flags);
   return { s, cookie: await cookieFor(s.member) };
 }
 
@@ -168,23 +172,43 @@ describe("RP0-09/10 POST /api/v1/invoices creation (AC-01)", () => {
 });
 
 describe("RP0-09/10 create authorization (AC-02, AC-03, AC-05)", () => {
-  it("lets organization-level create cover the organization and any group", async () => {
-    const { s, cookie } = await createdScenario();
+  // Old contract (organization-level create covered the organization and any
+  // group) changed: organization flags never reach a group.
+  it("keeps organization-level create inside the organization and answers 404 in groups without membership", async () => {
+    const { s, cookie } = await createdScenario(CREATE_ONLY, false);
     const other = await makeGroup(s.org.id, "Other");
 
     expect((await create(cookie, orgScoped(s))).status).toBe(201);
-    expect((await create(cookie, body(s))).status).toBe(201);
-    expect((await create(cookie, body(s, { groupId: other.id }))).status).toBe(
-      201,
-    );
+    const inGroup = await create(cookie, body(s));
+    const inOther = await create(cookie, body(s, { groupId: other.id }));
+    expect(inGroup.status).toBe(404);
+    expect(inOther.status).toBe(404);
+    expect(await invoiceCount(s.org.id)).toBe(1);
+  });
+
+  it("answers 403 to a session ADMIN who is not a member of the group and creates nothing there", async () => {
+    const { s } = await createdScenario();
+    const adminCookie = await cookieFor(s.admin);
+
+    const response = await create(adminCookie, body(s));
+
+    expect(response.status).toBe(403);
+    expect(await invoiceCount(s.org.id)).toBe(0);
   });
 
   it("limits group-level create to that group", async () => {
-    const { s, cookie } = await createdScenario(NO_FLAGS);
+    const { s, cookie } = await createdScenario(NO_FLAGS, false);
     const other = await makeGroup(s.org.id, "Other");
+    const hidden = await makeGroup(s.org.id, "Hidden");
     await addToGroup(s.group.id, s.member.id, s.org.id, CREATE_ONLY);
+    // A member of another group without the create flag is forbidden there.
+    await addToGroup(other.id, s.member.id, s.org.id, NO_FLAGS);
 
     expect((await create(cookie, body(s))).status).toBe(201);
+    // A group the actor does not belong to stays invisible.
+    expect((await create(cookie, body(s, { groupId: hidden.id }))).status).toBe(
+      404,
+    );
     const foreignGroup = await create(cookie, body(s, { groupId: other.id }));
     const organization = await create(cookie, orgScoped(s));
     expect(foreignGroup.status).toBe(403);
@@ -347,6 +371,7 @@ describe("RP0-09/10 idempotent replay (AC-07, AC-08, AC-09, AC-11)", () => {
   it("keeps the same key independent across scopes", async () => {
     const { s, cookie } = await createdScenario();
     const other = await makeGroup(s.org.id, "Other");
+    await addToGroup(other.id, s.member.id, s.org.id, CREATE_ONLY);
     const key = newKey();
 
     const results = [
@@ -429,7 +454,7 @@ describe("RP0-09/10 revocation is checked before any replay (AC-10)", () => {
   });
 
   it("answers 403 without a snapshot after the group flag is revoked", async () => {
-    const { s, cookie } = await createdScenario(NO_FLAGS);
+    const { s, cookie } = await createdScenario(NO_FLAGS, false);
     await addToGroup(s.group.id, s.member.id, s.org.id, CREATE_ONLY);
     const payload = body(s);
     const key = newKey();

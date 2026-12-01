@@ -62,7 +62,7 @@ export interface AuthProfileGroup {
   group: { id: string; name: string };
   /** Flags of the group membership alone. */
   permissions: InvoicePermissions;
-  /** Organization OR group flags; presentation only, the server decides. */
+  /** The group membership flags only (write implies read); presentation only, the server decides. */
   effective: InvoicePermissions;
 }
 

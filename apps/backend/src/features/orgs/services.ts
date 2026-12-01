@@ -33,7 +33,6 @@ import {
 import {
   isPlatformAdministrator,
   organizationGroupVisibility,
-  resolveGroupVisibility,
   requireOrganizationAdmin,
 } from "./authority.js";
 import type {
@@ -316,7 +315,7 @@ export function createOrganizationService(
         () =>
           prisma.$transaction(
             async (transaction) => {
-              const visibility = await resolveGroupVisibility(
+              const visibility = await organizationGroupVisibility(
                 transaction,
                 actorUserId,
                 organizationId,

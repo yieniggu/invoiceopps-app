@@ -1,9 +1,16 @@
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import {
+  OrganizationRole,
+  type Prisma,
+  type PrismaClient,
+} from "../../generated/prisma/client.js";
 import { ApiError } from "../../http/errors.js";
 import { pageWindow } from "../../pagination.js";
 import { runSerializable, SERIALIZABLE } from "../../transactions.js";
 import { hashSessionToken, lockUser } from "../auth/services.js";
-import { loadEffectivePermissions } from "../groups/invoice-permissions.js";
+import {
+  loadEffectivePermissions,
+  type InvoicePermissions,
+} from "../groups/invoice-permissions.js";
 import { lockMembershipsForInvoiceWrite } from "../groups/locks.js";
 import { isTokenExpired, validateTokenExpiry } from "./authorization.js";
 import { generateTokenSecret } from "./secret.js";
@@ -19,7 +26,7 @@ import {
   isInvoiceScope,
   isMlflowScope,
   toStoredScopes,
-  type MlflowScope,
+  type ApiScope,
 } from "./scopes.js";
 import type {
   ApiTokenCreatedResponse,
@@ -73,7 +80,7 @@ function toTokenDto(
     expiresAt: Date;
     revokedAt: Date | null;
   },
-  unusableScopes: MlflowScope[] = [],
+  unusableScopes: ApiScope[] = [],
 ): ApiTokenMetadata {
   return {
     id: row.id,
@@ -125,10 +132,12 @@ export function createApiTokenService(prisma: PrismaClient): ApiTokenService {
       throw new ApiError(401, "UNAUTHENTICATED", "Unauthenticated");
     }
 
-    const { organizationMembership } = await lockMembershipsForInvoiceWrite(
-      transaction,
-      { userId, organizationId, groupId },
-    );
+    const { organizationMembership, groupMembership } =
+      await lockMembershipsForInvoiceWrite(transaction, {
+        userId,
+        organizationId,
+        groupId,
+      });
     // Nonexistent organization, non-member and platform administrator without
     // a membership are indistinguishable.
     if (!organizationMembership) throw notFound();
@@ -138,9 +147,24 @@ export function createApiTokenService(prisma: PrismaClient): ApiTokenService {
         select: { id: true },
       });
       if (!group) throw notFound();
+      // A group token needs a membership of that group: organization flags
+      // never reach a group. A non-member does not see the group (404); an
+      // organization ADMIN sees it read-only, which a token never carries
+      // (403).
+      if (!groupMembership) {
+        // The role comes with the locked organization membership.
+        if (organizationMembership.role !== OrganizationRole.ADMIN) {
+          throw notFound();
+        }
+        throw new ApiError(
+          403,
+          "FORBIDDEN",
+          "The requested scopes exceed your current permissions",
+        );
+      }
     }
     // Current effective permissions in the token's scope: organization flags
-    // for an organization token, organization OR group flags for a group one.
+    // for an organization token, the group's own flags for a group one.
     const permissions = await loadEffectivePermissions(transaction, {
       userId,
       organizationId,
@@ -230,6 +254,7 @@ export function createApiTokenService(prisma: PrismaClient): ApiTokenService {
         userId,
         organizationId: query.organizationId,
         ...(query.groupId !== undefined ? { groupId: query.groupId } : {}),
+        ...(query.includeRevoked ? {} : { revokedAt: null }),
       };
       const rows = await prisma.apiToken.findMany({
         where,
@@ -237,35 +262,57 @@ export function createApiTokenService(prisma: PrismaClient): ApiTokenService {
         ...pageWindow(query),
       });
       const total = await prisma.apiToken.count({ where });
-      // One access check per distinct (organization, group) of the page, not
-      // per token, and only for live tokens that hold an MLflow scope.
+      // One check per distinct (organization, group) of the page, not per
+      // token, and only for live tokens: the owner's current invoice flags in
+      // the token's scope (organization flags for an organization token, the
+      // group membership flags for a group token) and, for tokens with an
+      // MLflow scope, its MLflow access there.
       const at = new Date();
-      const accessByContext = new Map<string, Promise<MlflowAccess>>();
+      const invoicesByContext = new Map<string, Promise<InvoicePermissions>>();
+      const mlflowByContext = new Map<string, Promise<MlflowAccess>>();
+      const once = <T>(
+        cache: Map<string, Promise<T>>,
+        key: string,
+        load: () => Promise<T>,
+      ) => {
+        let pending = cache.get(key);
+        if (!pending) {
+          pending = load();
+          cache.set(key, pending);
+        }
+        return pending;
+      };
       const items = await Promise.all(
         rows.map(async (row) => {
-          const stored = fromStoredScopes(row.scopes).filter(isMlflowScope);
-          if (
-            stored.length === 0 ||
-            row.revokedAt ||
-            isTokenExpired(row.expiresAt, at)
-          ) {
+          const stored = fromStoredScopes(row.scopes);
+          if (row.revokedAt || isTokenExpired(row.expiresAt, at)) {
             return toTokenDto(row);
           }
           const key = `${row.organizationId}:${row.groupId ?? ""}`;
-          let pending = accessByContext.get(key);
-          if (!pending) {
-            pending = mlflowAccessOf(prisma, {
-              userId,
-              organizationId: row.organizationId,
-              groupId: row.groupId,
-            });
-            accessByContext.set(key, pending);
+          const context = {
+            userId,
+            organizationId: row.organizationId,
+            groupId: row.groupId,
+          };
+          const unusable: ApiScope[] = [];
+          if (stored.some(isInvoiceScope)) {
+            const flags = await once(invoicesByContext, key, () =>
+              loadEffectivePermissions(prisma, context),
+            );
+            for (const scope of stored)
+              if (isInvoiceScope(scope) && !flags[FLAG_BY_SCOPE[scope]])
+                unusable.push(scope);
           }
-          const allowed = allowedMlflowScopes(await pending, stored);
-          return toTokenDto(
-            row,
-            stored.filter((scope) => !allowed.includes(scope)),
-          );
+          const mlflow = stored.filter(isMlflowScope);
+          if (mlflow.length > 0) {
+            const access = await once(mlflowByContext, key, () =>
+              mlflowAccessOf(prisma, context),
+            );
+            const allowed = allowedMlflowScopes(access, mlflow);
+            for (const scope of mlflow)
+              if (!allowed.includes(scope)) unusable.push(scope);
+          }
+          return toTokenDto(row, unusable);
         }),
       );
       return {

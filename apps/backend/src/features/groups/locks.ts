@@ -1,4 +1,7 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import type {
+  OrganizationRole,
+  Prisma,
+} from "../../generated/prisma/client.js";
 
 // Global lock order: User row(s) -> OrganizationMembership -> GroupMemberships
 // by id ascending. Every transaction takes the rows it needs in that order
@@ -43,6 +46,11 @@ interface MembershipRow {
   id: string;
 }
 
+/** The locked organization membership, with its role (ADMIN read-only access). */
+interface OrganizationMembershipRow extends MembershipRow {
+  role: OrganizationRole;
+}
+
 interface OrganizationMembershipKey {
   userId: string;
   organizationId: string;
@@ -60,12 +68,12 @@ export async function lockMembershipsForInvoiceWrite(
   transaction: Database,
   input: OrganizationMembershipKey & { groupId: string | null },
 ): Promise<{
-  organizationMembership: MembershipRow | null;
+  organizationMembership: OrganizationMembershipRow | null;
   groupMembership: MembershipRow | null;
 }> {
   const [organizationMembership = null] = await transaction.$queryRaw<
-    MembershipRow[]
-  >`SELECT id FROM "OrganizationMembership" WHERE "userId" = ${input.userId} AND "organizationId" = ${input.organizationId} FOR SHARE`;
+    OrganizationMembershipRow[]
+  >`SELECT id, role FROM "OrganizationMembership" WHERE "userId" = ${input.userId} AND "organizationId" = ${input.organizationId} FOR SHARE`;
   if (input.groupId === null) {
     return { organizationMembership, groupMembership: null };
   }

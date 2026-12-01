@@ -63,13 +63,18 @@ describe("RP0-07 group OpenAPI contract", () => {
     document = (response.status === 200 ? response.body : {}) as Json;
   });
 
-  it("documents who the group list shows, including organization-wide invoice readers", () => {
+  it("documents who the group list shows: organization-level permissions never widen it", () => {
     const paths = document.paths as Record<string, Json | undefined>;
     const operation = paths["/api/v1/organizations/{organizationId}/groups"]
       ?.get as Json | undefined;
 
-    expect(String(operation?.summary)).toMatch(/readInvoices/);
-    expect(String(operation?.summary)).toMatch(/organization/i);
+    expect(String(operation?.summary)).toMatch(
+      /only the groups it is a member of/,
+    );
+    expect(String(operation?.summary)).toMatch(
+      /whatever its organization-level permissions/,
+    );
+    expect(String(operation?.summary)).not.toMatch(/readInvoices/);
   });
 
   it.each(GROUP_OPERATIONS)("documents %s %s", (method, path) => {

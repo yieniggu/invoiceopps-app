@@ -41,17 +41,6 @@ const ALL_FALSE: InvoicePermissions = {
   readModels: false,
 };
 
-function or(a: InvoicePermissions, b: InvoicePermissions): InvoicePermissions {
-  return {
-    readInvoices: a.readInvoices || b.readInvoices,
-    createInvoices: a.createInvoices || b.createInvoices,
-    deleteOwnInvoices: a.deleteOwnInvoices || b.deleteOwnInvoices,
-    deleteOthersInvoices: a.deleteOthersInvoices || b.deleteOthersInvoices,
-    deployModels: a.deployModels || b.deployModels,
-    readModels: a.readModels || b.readModels,
-  };
-}
-
 function label(flags: InvoicePermissions) {
   return KEYS.map((key) => (flags[key] ? "1" : "0")).join("");
 }
@@ -77,7 +66,7 @@ describe("RP0-22 effective permissions in group scope", () => {
   });
 
   it.each(PAIRS)(
-    "ORs organization and group flags for $title",
+    "uses only the group flags, never the organization flags, for $title",
     ({ org, group }) => {
       expect(
         resolveEffectivePermissions({
@@ -87,12 +76,12 @@ describe("RP0-22 effective permissions in group scope", () => {
           groupMembership: { permissions: group },
           scope: "group",
         }),
-      ).toEqual(or(org, group));
+      ).toEqual(group);
     },
   );
 
   it.each(COMBINATIONS)(
-    "ignores group flags without a group membership for org=%j",
+    "grants nothing in a group without a group membership for org=%j",
     (org) => {
       expect(
         resolveEffectivePermissions({
@@ -102,7 +91,7 @@ describe("RP0-22 effective permissions in group scope", () => {
           groupMembership: null,
           scope: "group",
         }),
-      ).toEqual(org);
+      ).toEqual(ALL_FALSE);
     },
   );
 });
@@ -211,17 +200,24 @@ describe("RP0-22 effective permissions gates", () => {
 
   it.each(KEYS)("treats %s independently: no other flag is implied", (key) => {
     const only: InvoicePermissions = { ...ALL_FALSE, [key]: true };
-    for (const scope of ["organization", "group"] as const) {
-      expect(
-        resolveEffectivePermissions({
-          organizationEnabled: true,
-          onboardingComplete: true,
-          organizationMembership: { permissions: only },
-          groupMembership: null,
-          scope,
-        }),
-      ).toEqual(only);
-    }
+    expect(
+      resolveEffectivePermissions({
+        organizationEnabled: true,
+        onboardingComplete: true,
+        organizationMembership: { permissions: only },
+        groupMembership: null,
+        scope: "organization",
+      }),
+    ).toEqual(only);
+    expect(
+      resolveEffectivePermissions({
+        organizationEnabled: true,
+        onboardingComplete: true,
+        organizationMembership: { permissions: ALL_FALSE },
+        groupMembership: { permissions: only },
+        scope: "group",
+      }),
+    ).toEqual(only);
   });
 });
 
@@ -253,27 +249,18 @@ describe("MLOPS-08 effective models permissions", () => {
     });
 
   it.each(MODEL_PAIRS)(
-    "ORs organization and group flags and lets write imply read for org=$org group=$group",
+    "uses only the group flags and lets write imply read for org=$org group=$group",
     ({ org, group }) => {
       const effective = resolve(org, group, "group");
-      expect(effective.deployModels).toBe(
-        org.deployModels || group.deployModels,
-      );
-      expect(effective.readModels).toBe(
-        org.readModels ||
-          group.readModels ||
-          org.deployModels ||
-          group.deployModels,
-      );
+      expect(effective.deployModels).toBe(group.deployModels);
+      expect(effective.readModels).toBe(group.readModels || group.deployModels);
     },
   );
 
   it.each(MODEL_FLAGS)(
-    "cascades the organization flags to a group without membership for %j",
+    "never extends the organization flags to a group without membership for %j",
     (org) => {
-      const effective = resolve(org, null, "group");
-      expect(effective.deployModels).toBe(org.deployModels);
-      expect(effective.readModels).toBe(org.readModels || org.deployModels);
+      expect(resolve(org, null, "group")).toEqual(ALL_FALSE);
     },
   );
 
@@ -287,9 +274,11 @@ describe("MLOPS-08 effective models permissions", () => {
   );
 
   it("never lets readModels grant write or any invoice flag", () => {
-    expect(
-      resolve({ readModels: true, deployModels: false }, null, "group"),
-    ).toEqual({ ...ALL_FALSE, readModels: true });
+    const readOnly = { readModels: true, deployModels: false };
+    expect(resolve(MODEL_FLAGS[0]!, readOnly, "group")).toEqual({
+      ...ALL_FALSE,
+      readModels: true,
+    });
   });
 
   it.each(["organization", "group"] as const)(

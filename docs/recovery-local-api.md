@@ -31,9 +31,10 @@ el alcance **grupo**.
 3. Copia el secreto `iop_…`: se muestra **una sola vez**. Un token nunca da más
    permisos de los que ya tiene tu usuario en ese alcance.
 
-Para emitir un token de alcance de grupo basta tu membresía en la organización,
-con permisos efectivos que cubran los scopes pedidos; no hace falta ser miembro
-del grupo. Un token usado contra otra organización distinta de la suya responde
+Para emitir un token de alcance de grupo debes ser miembro del grupo y esa
+membresía debe tener los permisos que cubran los scopes pedidos; los permisos de
+organización no cuentan. Sin membresía la API responde `404` (un ADMIN de la
+organización que no es miembro recibe `403`). Un token usado contra otra organización distinta de la suya responde
 `404`.
 
 Al emitir hay límites: 20 intentos cada 15 minutos por persona (`429

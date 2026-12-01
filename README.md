@@ -40,13 +40,23 @@ esta base; sus instrucciones operativas fueron retiradas de este README.
    organización y al administrador de plataforma. El administrador de plataforma
    y los ADMIN de una organización leen (solo lectura) todas las facturas de la
    organización y de todos sus grupos, sin ser miembros de ellos; crear y
-   eliminar siguen dependiendo de los permisos. Un token de API nunca amplía
-   esa lectura. «Organización» ofrece todas las organizaciones al
+   eliminar siguen dependiendo de los permisos (en un grupo, los de la
+   membresía de ese grupo: un ADMIN que no es miembro recibe `403`). Un token
+   de API nunca amplía esa lectura. **Los permisos de organización valen solo
+   para el alcance de organización** (facturas sin grupo y el espacio MLflow
+   `org-<id>`): nunca dan acceso a un grupo. Dentro de un grupo valen solo los
+   permisos de la membresía de ese grupo, y quien no es miembro no ve el grupo
+   (`404`). «Organización» ofrece todas las organizaciones al
    administrador de plataforma y, al resto, aquellas donde es ADMIN o tiene
    lectura de facturas (de la organización o de algún grupo). «Grupo» ofrece
    «Todos» y «Sin grupo asignado» (con lectura de organización, ADMIN o
-   administrador de plataforma) y cada grupo con lectura efectiva; quien solo
-   lee algunos grupos no ve «Todos» ni «Sin grupo asignado». Sin ninguna opción
+   administrador de plataforma) y cada grupo con lectura efectiva (todos los
+   grupos solo para ADMIN y administrador de plataforma); quien solo lee
+   algunos grupos no ve «Todos» ni «Sin grupo asignado». Sin `groupId` ni
+   `ungrouped`, `GET /api/v1/invoices` devuelve todo a ADMIN y administrador de
+   plataforma y, al resto, la unión de los alcances que puede leer (la
+   organización si tiene lectura de organización, más cada grupo propio con
+   lectura en el grupo). Sin ninguna opción
    de lectura se explica el motivo y no se consulta la API. La organización o el
    grupo, el estado, las fechas de emisión, el texto (número o proveedor) y la
    página viajan en la URL (`organizationId`, `groupId` o `ungrouped=true`,
@@ -95,8 +105,9 @@ esta base; sus instrucciones operativas fueron retiradas de este README.
    (+ activa, − desactiva; con «Marcar todos» y «Desmarcar todos»). El estado de
    cada botón lo transmiten `aria-pressed` y el ícono/borde; los botones no
    llevan texto de estado como «Activado» o «Desactivado». Se asignan por
-   persona, en su membresía de organización y en la de grupo (efectivo en grupo =
-   organización o grupo), con «Guardar» en las pantallas de la persona.
+   persona, en su membresía de organización y en la de grupo (cada nivel vale
+   solo en su alcance: en un grupo, solo los de la membresía de ese grupo), con
+   «Guardar» en las pantallas de la persona.
    Un administrador (de organización o de plataforma) puede asignarse permisos a
    sí mismo: queda registrado de forma durable en la auditoría
    (`actorIsTarget`) y ningún rol da acceso implícito a facturas. Cambiar tu
@@ -115,10 +126,11 @@ esta base; sus instrucciones operativas fueron retiradas de este README.
    > elimina lógicamente la factura (`204` sin cuerpo; repetirlo también responde
    > `204` sin duplicar el evento). Exige `deleteOwnInvoices` si el actor es el
    > creador y `deleteOthersInvoices` en caso contrario, resueltos con los
-   > permisos de organización (alcance organización) u organización O grupo
-   > (factura de grupo); no exige `readInvoices` ni `createInvoices`. Una factura
-   > fuera del alcance del actor responde `404` y dentro del alcance sin permiso
-   > `403`. La factura, su creador y la idempotencia se conservan, el `businessId`
+   > permisos de organización (alcance organización) o con los de la membresía
+   > del grupo (factura de grupo); no exige `readInvoices` ni `createInvoices`.
+   > Una factura fuera del alcance del actor responde `404` y dentro del alcance
+   > sin permiso `403` (un ADMIN que no es miembro del grupo la ve en solo
+   > lectura y recibe `403`). La factura, su creador y la idempotencia se conservan, el `businessId`
    > sigue reservado y el reintento del `POST` con la misma `Idempotency-Key`
    > responde `410 INVOICE_DELETED`. Cada eliminación registra un evento en la
    > tabla `InvoiceEvent`, creada por la migración `20261029000000_invoice_events`
@@ -135,11 +147,11 @@ esta base; sus instrucciones operativas fueron retiradas de este README.
    >
    > **Lectura y grupos (opción A):** `GET /api/v1/invoices` y el detalle devuelven
    > `InvoiceView`, la factura más `groupName` (`null` en alcance organización).
-   > Para poder nombrar y elegir cualquier grupo, quien tiene `readInvoices` a
-   > nivel de organización ve todos los grupos en
-   > `GET /organizations/{organizationId}/groups` y los cuenta en
-   > `summary.groupCount` de `GET /organizations/{organizationId}`; sin esa
-   > lectura sólo ve sus propios grupos. Una lista y su conteo usan la misma regla.
+   > `GET /organizations/{organizationId}/groups` y `summary.groupCount` de
+   > `GET /organizations/{organizationId}` muestran todos los grupos a un ADMIN y
+   > al administrador de plataforma, y a un USER solo los grupos de los que es
+   > miembro, tenga o no permisos de organización. Una lista y su conteo usan la
+   > misma regla.
    > Un `invoiceId` que no es un uuid responde el mismo `404` genérico que una
    > factura inexistente.
 
@@ -376,8 +388,15 @@ scopes no pueden superar los permisos vigentes de la persona en ese alcance
 cualquier miembro activo del contexto puede emitirlos (usuario no desactivado y
 con onboarding completo, organización habilitada, membresía de la organización
 y, para un token de grupo, membresía del grupo), sin importar sus permisos de
-facturas ni su rol. `GET /api/v1/api-tokens?organizationId=…[&groupId=…]`
-lista los tokens propios (también los revocados) y
+facturas ni su rol. Un token de grupo exige ser miembro del grupo y sus scopes
+se comparan con los permisos de esa membresía (los de organización no cuentan;
+sin membresía, `404`, y un ADMIN no miembro recibe `403`). Un token de
+organización usado en un grupo queda limitado por los permisos de grupo de su
+dueño. Un token de organización con `invoices:read` cuyo dueño perdió la lectura de organización pero conserva la de sus grupos sigue listando las facturas de esos grupos (con «Todos»), pero se marca «Limitado por permisos» porque el scope se compara solo con los permisos de organización. `GET /api/v1/api-tokens?organizationId=…[&groupId=…][&includeRevoked=false]`
+lista los tokens propios (también los revocados, salvo con
+`includeRevoked=false`, que los deja fuera de la página y del total; la
+pantalla «Tokens de API» los oculta por defecto y los muestra con «Ver tokens
+revocados») y
 `DELETE /api/v1/api-tokens/{tokenId}` revoca uno propio (`204`, repetible).
 
 Límites de emisión: cada persona puede intentar emitir como máximo **20 tokens
@@ -449,8 +468,14 @@ que ambos lados nunca autentiquen sesiones distintas. El navegador entra a MLflo
    Las sesiones hijas vencidas se podan al emitir un código nuevo.
 4. `POST /internal/sessions/introspect` `{"sessionToken": "<token hijo>"}` (misma credencial de servicio,
    fuera de `/api/v1`, no publicado por nginx) resuelve la hija: `200 {active: true, userId,
-contexts: [{organizationId, groupId|null, label}], cacheTtlSeconds: 30}` (contexto de organización más
-   uno por grupo, solo organizaciones habilitadas, misma regla que la emisión de tokens `mlflow:*`) o
+contexts: [{organizationId, groupId|null, label, canWrite}], cacheTtlSeconds: 30}` (la organización si sus
+   permisos dan lectura de modelos y cada grupo propio cuya membresía la da; un ADMIN recibe además su
+   organización y todos sus grupos en solo lectura; `canWrite` sale solo de `deployModels` de ese contexto;
+   solo organizaciones habilitadas con la sección Modelos encendida; a un ADMIN se le ofrecen como máximo
+   **200 grupos por organización** (`MLFLOW_ORG_GROUPS_CAP`, por nombre y luego id; sus grupos propios
+   nunca se cortan); si la organización tiene más, la introspección registra
+   `{"level":"warn","event":"mlflow_org_groups_truncated","feature":"mlflow","organizationId","targetUserId","threshold":200,"totalCount","hiddenCount"}`
+   y los grupos restantes no aparecen en el selector de MLflow; el aviso se emite como máximo una vez cada 10 minutos por organización y proceso) o
    `200 {active: false, cacheTtlSeconds: 5}` sin motivo. Un token de sesión de la app nunca se resuelve aquí.
 5. `POST /internal/sessions/revoke` `{"sessionToken"}` (credencial de servicio, `204`, idempotente) elimina
    una hija; el gateway lo llama en su propio logout.
@@ -510,8 +535,11 @@ ni siquiera ADMIN o administrador de plataforma, y **ser miembro ya no basta**:
   en MLflow (`mlflow:write`) y desplegar. **Escribir implica ver**: la lectura efectiva es
   `readModels || deployModels`, se calcula al resolver y no se guarda.
 
-El permiso efectivo es el de la organización **o** el del grupo (cascada, como los flags de facturas):
-un permiso de la organización aplica a todos sus grupos aunque el usuario no sea miembro de ellos. Sin
+Cada nivel vale solo en su alcance, como los flags de facturas: los permisos de la organización dan
+acceso al contexto `org-<id>` y los de la membresía de un grupo al contexto `grp-<id>`; un permiso de la
+organización nunca llega a un grupo. El ADMIN de una organización lee (sin escribir por su rol) la
+organización y todos sus grupos en la sección Modelos y en MLflow con sesión; nunca a través de un token.
+Escribir y desplegar exigen `deployModels` en ese contexto. Sin
 lectura efectiva, los endpoints de Modelos responden `403`, no se emiten tokens `mlflow:*` y el
 contexto no aparece en MLflow. **Omitir `readModels` o `deployModels` en un `PUT .../permissions` (individual
 o masivo, de organización o de grupo) deja el valor guardado sin cambios**, no lo pone en `false`: un cliente
@@ -1004,8 +1032,8 @@ quitar miembros. Las cuatro banderas de permiso de facturas están en
 con `PUT .../memberships/:userId/permissions` y
 `PUT .../groups/:groupId/memberships/:userId/permissions`; `Group` no tiene
 ninguna y `PATCH .../groups/:groupId` fue eliminado. Los permisos efectivos en un
-grupo son las banderas de la organización O las del grupo; en el alcance de
-organización, solo las de la organización. El servidor valida la sesión vigente y
+grupo son solo las banderas de la membresía de ese grupo (sin membresía, ninguno);
+en el alcance de organización, solo las de la organización. El servidor valida la sesión vigente y
 la organización del recurso en cada solicitud, y responde de forma segura ante
 sesiones ausentes, no miembros y usuarios con rol USER.
 

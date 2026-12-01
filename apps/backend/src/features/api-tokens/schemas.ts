@@ -63,7 +63,7 @@ export const ApiTokenSchema = z
     scopes: z.array(scope),
     unusableScopes: z.array(scope).meta({
       description:
-        "Stored MLflow scopes the owner's current permissions no longer allow (a lost write permission drops mlflow:write, a lost read permission drops both). Always empty for revoked or expired tokens and for newly issued ones. The token never gains scopes: this only explains the introspection result.",
+        "Stored scopes the owner's current permissions no longer allow in the token's scope: invoices:* scopes whose invoice flag the owner lost (organization flags for an organization token, the group membership flags for a group token; no membership drops them all) and MLflow scopes (a lost write permission drops mlflow:write, a lost read permission drops both). Always empty for revoked or expired tokens. The token never gains scopes: this only explains why a request is refused.",
     }),
     limitedByPermissions: z.boolean().meta({
       description:
@@ -95,6 +95,14 @@ export const ApiTokenListQuerySchema = z
   .object({
     organizationId: z.uuid(),
     groupId: z.uuid().optional(),
+    includeRevoked: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .default(true)
+      .meta({
+        description:
+          "false leaves revoked tokens out of the page and of total (default true: revoked tokens included)",
+      }),
     ...paginationQueryShape,
   })
   .strict()
@@ -105,7 +113,7 @@ export const ApiTokenPageSchema = z
   .meta({
     id: "ApiTokenPage",
     description:
-      "One page of the caller's own tokens, revoked ones included, newest first.",
+      "One page of the caller's own tokens, newest first; revoked ones included unless includeRevoked=false.",
   });
 
 export const ApiTokenParamsSchema = z.object({ tokenId: z.uuid() });

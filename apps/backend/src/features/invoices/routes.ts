@@ -50,7 +50,7 @@ export function createInvoiceOperations(
       method: "get",
       path: "/invoices",
       summary:
-        "List the invoices of an organization, of one group or of no group, newest first",
+        "List the invoices of an organization, of one group or of no group, newest first (without groupId and without ungrouped: every invoice for an organization ADMIN or the platform administrator, otherwise only the scopes the actor may read)",
       tag: TAG,
       secured: true,
       bearer: true,
@@ -66,10 +66,10 @@ export function createInvoiceOperations(
         ),
         401: bearerUnauthenticatedResponse,
         403: bearerForbiddenResponse(
-          "a session actor that is neither the platform administrator nor an organization ADMIN lacks readInvoices in this scope (organization flags for the whole organization or ungrouped invoices; organization OR group flags in a group), or the organization is disabled. The platform administrator and organization ADMINs read every invoice of the organization read-only, but never through an API token (a token is evaluated by its scopes and the owner's real permissions)",
+          "a session actor that is neither the platform administrator nor an organization ADMIN lacks readInvoices in this scope (organization flags for ungrouped invoices; the group membership flags in a group; without groupId and ungrouped, no scope at all is readable), or the organization is disabled. The platform administrator and organization ADMINs read every invoice of the organization read-only, but never through an API token (a token is evaluated by its scopes and the owner's real permissions)",
         ),
         404: notFoundResponse(
-          "the organization does not exist, the actor is neither a member nor the platform administrator, the group does not belong to the organization, or the actor is not an ADMIN, lacks organization read and is not a member of the group",
+          "the organization does not exist, the actor is neither a member nor the platform administrator, the group does not belong to the organization, or the actor is neither an ADMIN (read through a session) nor a member of the group: organization flags never reach a group",
         ),
         503: retryableReadConflictResponse,
       },
@@ -124,10 +124,10 @@ export function createInvoiceOperations(
         ),
         401: bearerUnauthenticatedResponse,
         403: bearerForbiddenResponse(
-          "the invoice is in the actor's scope but the actor lacks the applicable delete flag: deleteOwnInvoices for an invoice the actor created, deleteOthersInvoices otherwise (organization flags for an organization invoice; organization OR group flags for a group invoice); readInvoices and createInvoices are not required; or the organization is disabled",
+          "the invoice is in the actor's scope but the actor lacks the applicable delete flag: deleteOwnInvoices for an invoice the actor created, deleteOthersInvoices otherwise (organization flags for an organization invoice; the group membership flags for a group invoice); readInvoices and createInvoices are not required; an organization ADMIN that is not a member of the invoice's group sees it read-only and gets 403; or the organization is disabled",
         ),
         404: notFoundResponse(
-          "the organization does not exist or the actor is not a member (the platform administrator has no implicit membership), the invoiceId is not a uuid, the invoice does not exist or belongs to another organization, groupId does not match the invoice, or the invoice belongs to a group the actor is not in and the organization flags grant neither readInvoices nor the applicable delete flag; all answer the same body",
+          "the organization does not exist or the actor is not a member (the platform administrator has no implicit membership), the invoiceId is not a uuid, the invoice does not exist or belongs to another organization, groupId does not match the invoice, or the invoice belongs to a group the actor is not in (and the actor is not an ADMIN using a session), whatever the organization flags; all answer the same body",
         ),
         503: retryableConflictResponse,
       },
@@ -164,10 +164,10 @@ export function createInvoiceOperations(
         ),
         401: bearerUnauthenticatedResponse,
         403: bearerForbiddenResponse(
-          "the actor lacks createInvoices in this scope (organization flags, or organization OR group flags in a group), or the organization is disabled; checked before any stored response is read",
+          "the actor lacks createInvoices in this scope (organization flags, or the group membership flags in a group), an organization ADMIN using a session targets a group it is not a member of, or the organization is disabled; checked before any stored response is read",
         ),
         404: notFoundResponse(
-          "the organization does not exist, the actor is not a member (the platform administrator has no implicit membership), or the group does not belong to the organization",
+          "the organization does not exist, the actor is not a member (the platform administrator has no implicit membership), the group does not belong to the organization, or the actor is not a member of the group (organization flags never reach a group)",
         ),
         409: errorResponse(
           "IDEMPOTENCY_CONFLICT: the key was already used in this scope with a different body; BUSINESS_ID_CONFLICT: the businessId already exists in the organization (soft-deleted invoices keep theirs reserved)",

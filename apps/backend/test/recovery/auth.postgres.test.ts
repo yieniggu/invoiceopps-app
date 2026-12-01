@@ -125,7 +125,7 @@ describe("RP0-22 profile memberships with permissions", () => {
       data: { name, slug: `${name}-${randomUUID()}`, enabled },
     });
 
-  it("lists organizations, own flags, groups with their own flags and the effective OR", async () => {
+  it("lists organizations, own flags, groups with their own flags and the effective group flags (organization flags never reach a group)", async () => {
     const user = await createUser("correct-horse-battery");
     const orgA = await mk("Alpha");
     const orgDisabled = await mk("Disabled", false);
@@ -201,7 +201,7 @@ describe("RP0-22 profile memberships with permissions", () => {
               readModels: false,
             },
             effective: {
-              readInvoices: true,
+              readInvoices: false,
               createInvoices: false,
               deleteOwnInvoices: true,
               deleteOthersInvoices: true,
@@ -212,11 +212,7 @@ describe("RP0-22 profile memberships with permissions", () => {
           {
             group: { id: beta.id, name: "Beta" },
             permissions: { ...NONE, createInvoices: true },
-            effective: {
-              ...NONE,
-              readInvoices: true,
-              createInvoices: true,
-            },
+            effective: { ...NONE, createInvoices: true },
           },
         ],
       },

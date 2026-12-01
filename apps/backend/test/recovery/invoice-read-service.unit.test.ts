@@ -87,6 +87,8 @@ interface World {
   mustChangePassword?: boolean;
   orgExists?: boolean;
   groupMember?: boolean;
+  /** Member groups whose own flags grant readInvoices. */
+  readableGroups?: string[];
 }
 
 function serviceFor(world: World) {
@@ -141,6 +143,12 @@ function serviceFor(world: World) {
       findFirst: vi
         .fn()
         .mockResolvedValue(world.groupMember ? { ...FLAGS_OFF } : null),
+      // Member groups whose own flags grant read.
+      findMany: vi
+        .fn()
+        .mockResolvedValue(
+          (world.readableGroups ?? []).map((groupId) => ({ groupId })),
+        ),
     },
     invoice: {
       findMany,
@@ -313,6 +321,90 @@ describe("createInvoiceReadService administrators (CR-009)", () => {
     );
     expect(await statusOf(service.getInvoice("user-1", DETAIL, TOKEN))).toBe(
       404,
+    );
+  });
+});
+
+// Organization flags apply only to the organization scope: a list without a
+// groupId spans the union of the scopes the actor may read (D2), and a group
+// is reachable only through its own membership.
+describe("createInvoiceReadService without group inheritance", () => {
+  it("lists the union of the organization scope and the member groups with their own read", async () => {
+    const { service, findMany } = serviceFor({
+      role: "USER",
+      flags: { readInvoices: true },
+      readableGroups: [GROUP],
+    });
+
+    expect(await statusOf(service.listInvoices("user-1", LIST, null))).toBe(
+      200,
+    );
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          scopeKey: { in: ["organization", GROUP] },
+        }),
+      }),
+    );
+  });
+
+  it("lists only the member groups for a USER without organization read", async () => {
+    const { service, findMany } = serviceFor({
+      role: "USER",
+      readableGroups: [GROUP],
+    });
+
+    expect(await statusOf(service.listInvoices("user-1", LIST, null))).toBe(
+      200,
+    );
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ scopeKey: { in: [GROUP] } }),
+      }),
+    );
+  });
+
+  it("hides a group from a USER with organization read who is not a member (404)", async () => {
+    const { service } = serviceFor({
+      role: "USER",
+      flags: { readInvoices: true },
+    });
+
+    expect(
+      await statusOf(
+        service.listInvoices("user-1", { ...LIST, groupId: GROUP }, null),
+      ),
+    ).toBe(404);
+    expect(await statusOf(service.getInvoice("user-1", DETAIL, null))).toBe(
+      404,
+    );
+  });
+
+  it("keeps the administrator list unfiltered across every scope (CR-009)", async () => {
+    const { service, findMany } = serviceFor({ role: "ADMIN" });
+
+    expect(await statusOf(service.listInvoices("user-1", LIST, null))).toBe(
+      200,
+    );
+    const where = (findMany.mock.calls[0]?.[0] as { where: object }).where;
+    expect(where).not.toHaveProperty("scopeKey");
+  });
+
+  it("lets an organization token list the union, never more", async () => {
+    const { service, findMany } = serviceFor({
+      role: "ADMIN",
+      flags: { readInvoices: true },
+    });
+
+    expect(await statusOf(service.listInvoices("user-1", LIST, TOKEN))).toBe(
+      200,
+    );
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          scopeKey: { in: ["organization"] },
+        }),
+      }),
     );
   });
 });

@@ -1,23 +1,31 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import {
+  OrganizationRole,
+  type Prisma,
+} from "../../generated/prisma/client.js";
 import { loadEffectivePermissions } from "../groups/invoice-permissions.js";
 import type { MlflowScope } from "./scopes.js";
 
 /**
  * MLflow access rule (MLOPS-01, scoped by MLOPS-08). What a user may do in a
- * context (the organization, or one group of it) comes from the models flags:
+ * context (the organization, or one group of it) comes from the models flags
+ * of that context only:
  *
  * - read  = effective `readModels` (which `deployModels` implies);
  * - write = effective `deployModels`.
  *
- * Effective means the organization flags OR the group flags, exactly like the
- * invoice flags (see `loadEffectivePermissions`): an organization flag applies
- * to every group of the organization, with or without a group membership.
- * Neither the role (ADMIN included) nor the platform administrator status
- * grants anything. On top of the flags the user must be active (not
- * deactivated, past onboarding), the organization enabled AND its Models
- * section on (`mlEnabled`: MLflow is part of that section, so switching it off
- * ends every MLflow access of the organization), the organization membership
- * present and, for a group context, the group present in the organization.
+ * The organization context uses the organization flags; a group context uses
+ * the flags of the user's membership of that group, and grants nothing
+ * without one (organization flags never reach a group, exactly like the
+ * invoice flags, see `loadEffectivePermissions`). The platform administrator
+ * status grants nothing. The only role-based widening is the read-only
+ * administrator access (CR-009): with `administratorRead`, a session of an
+ * organization ADMIN reads every context of its organization (write still
+ * needs the flags). Tokens never pass it: a token is evaluated by its owner's
+ * flags only. On top of that the user must be active (not deactivated, past
+ * onboarding), the organization enabled AND its Models section on
+ * (`mlEnabled`: MLflow is part of that section, so switching it off ends every
+ * MLflow access of the organization), the organization membership present
+ * and, for a group context, the group present in the organization.
  *
  * Used at emission (inside the serializable transaction, memberships locked),
  * at introspection (recomputed on every call, so a removal or a downgrade
@@ -36,6 +44,7 @@ export const NO_MLFLOW_ACCESS: Readonly<MlflowAccess> = Object.freeze({
 export async function mlflowAccessOf(
   database: Prisma.TransactionClient,
   input: { userId: string; organizationId: string; groupId: string | null },
+  options: { administratorRead?: boolean } = {},
 ): Promise<MlflowAccess> {
   const membership = await database.organizationMembership.findFirst({
     where: {
@@ -44,7 +53,7 @@ export async function mlflowAccessOf(
       user: { disabledAt: null, mustChangePassword: false },
       organization: { enabled: true, mlEnabled: true },
     },
-    select: { id: true },
+    select: { id: true, role: true },
   });
   if (!membership) return { ...NO_MLFLOW_ACCESS };
   if (input.groupId !== null) {
@@ -55,7 +64,13 @@ export async function mlflowAccessOf(
     if (!group) return { ...NO_MLFLOW_ACCESS };
   }
   const effective = await loadEffectivePermissions(database, input);
-  return { read: effective.readModels, write: effective.deployModels };
+  const administrator =
+    options.administratorRead === true &&
+    membership.role === OrganizationRole.ADMIN;
+  return {
+    read: effective.readModels || administrator,
+    write: effective.deployModels,
+  };
 }
 
 /**

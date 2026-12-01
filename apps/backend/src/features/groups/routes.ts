@@ -48,7 +48,7 @@ export function createGroupOperations(
       method: "get",
       path: "/organizations/{organizationId}/groups",
       summary:
-        "List groups (an ADMIN, the platform administrator and a USER whose organization-level readInvoices is effective see all; any other USER only own groups)",
+        "List groups (an ADMIN and the platform administrator see all; a USER sees only the groups it is a member of, whatever its organization-level permissions)",
       tag: TAG,
       secured: true,
       params: OrganizationParamsSchema,

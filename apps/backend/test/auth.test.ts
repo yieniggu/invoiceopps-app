@@ -375,11 +375,9 @@ describe("APP-03 profile HTTP contract", () => {
                   {
                     group: { id: "group-1", name: "Finance" },
                     permissions: { ...NO_FLAGS, createInvoices: true },
-                    effective: {
-                      ...NO_FLAGS,
-                      readInvoices: true,
-                      createInvoices: true,
-                    },
+                    // Group flags only: the organization's readInvoices never
+                    // reaches the group.
+                    effective: { ...NO_FLAGS, createInvoices: true },
                   },
                 ],
               },
@@ -431,11 +429,7 @@ describe("APP-03 profile HTTP contract", () => {
               {
                 group: { id: "group-1", name: "Finance" },
                 permissions: { ...NO_FLAGS, createInvoices: true },
-                effective: {
-                  ...NO_FLAGS,
-                  readInvoices: true,
-                  createInvoices: true,
-                },
+                effective: { ...NO_FLAGS, createInvoices: true },
               },
             ],
           },

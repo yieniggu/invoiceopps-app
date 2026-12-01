@@ -30,12 +30,16 @@ export function notFound() {
  *    administrator has no implicit membership), 404 for a group of another
  *    organization, 404 while the organization's `mlEnabled` flag is off: the
  *    feature simply does not exist for them;
+ *    a group the actor is not a member of answers 404 too (organization
+ *    flags never reach a group), except for an organization ADMIN, who reads
+ *    every context of its organization (CR-009 read-only access);
  * 2. 403 unless the actor has the effective read of models in the context
- *    (`readModels`, implied by `deployModels`; organization flag OR group
- *    flag in a group, so an organization flag covers every group; no role
- *    grants it). This is the rule the MLflow gateway applies to the same
- *    workspace;
- * 3. for `deploy`, 403 unless the effective `deployModels` flag is set.
+ *    (`readModels`, implied by `deployModels`; the organization flags in the
+ *    organization context, the group membership flags in a group), or is an
+ *    organization ADMIN. This is the rule the MLflow gateway applies to the
+ *    same workspace;
+ * 3. for `deploy`, 403 unless the effective `deployModels` flag is set (the
+ *    ADMIN role never grants it).
  *
  * The memberships are locked FOR SHARE, so a concurrent permission change or
  * removal serializes with the operation.
@@ -46,14 +50,12 @@ export async function authorizeModelsContext(
   context: ModelsContext,
   need: "read" | "deploy",
 ) {
-  const { organizationMembership } = await lockMembershipsForInvoiceWrite(
-    transaction,
-    {
+  const { organizationMembership, groupMembership } =
+    await lockMembershipsForInvoiceWrite(transaction, {
       userId,
       organizationId: context.organizationId,
       groupId: context.groupId,
-    },
-  );
+    });
   if (!organizationMembership) throw notFound();
   const organization = await transaction.organization.findUnique({
     where: { id: context.organizationId },
@@ -67,11 +69,20 @@ export async function authorizeModelsContext(
     });
     if (!group) throw notFound();
   }
-  const access = await mlflowAccessOf(transaction, {
-    userId,
-    organizationId: context.organizationId,
-    groupId: context.groupId,
-  });
+  // Models endpoints only accept a session, so the read-only administrator
+  // access applies here.
+  const access = await mlflowAccessOf(
+    transaction,
+    {
+      userId,
+      organizationId: context.organizationId,
+      groupId: context.groupId,
+    },
+    { administratorRead: true },
+  );
+  if (context.groupId !== null && !groupMembership && !access.read) {
+    throw notFound();
+  }
   if (!access.read) {
     throw new ApiError(
       403,

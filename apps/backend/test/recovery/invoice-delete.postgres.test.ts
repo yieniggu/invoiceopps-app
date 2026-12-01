@@ -141,8 +141,12 @@ const orgFlagsPath = (s: Scenario, userId: string) =>
 const groupFlagsPath = (s: Scenario, userId: string) =>
   `/organizations/${s.org.id}/groups/${s.group.id}/memberships/${userId}/permissions`;
 
-/** A scenario whose member holds the given organization flags. */
-async function world(flags = DELETE_BOTH) {
+/**
+ * A scenario whose member holds the given organization flags. With `grouped`
+ * the member also belongs to the scenario group with the same flags:
+ * organization flags never reach a group, so group deletes need that membership.
+ */
+async function world(flags = DELETE_BOTH, grouped = false) {
   const s = await scenario();
   await prisma.organizationMembership.update({
     where: {
@@ -150,6 +154,7 @@ async function world(flags = DELETE_BOTH) {
     },
     data: flags,
   });
+  if (grouped) await addToGroup(s.group.id, s.member.id, s.org.id, flags);
   return { s, cookie: await cookieFor(s.member) };
 }
 
@@ -226,7 +231,9 @@ describe("RP0-12 DELETE authorization by author and flag (AC-09)", () => {
     expect((await stored(invoice.id)).deletedAt).toBeNull();
   });
 
-  it("resolves group invoices with organization OR group flags", async () => {
+  // Old contract (group invoices resolved with organization OR group flags)
+  // changed: organization flags never reach a group.
+  it("resolves group invoices with the group flags only, never the organization ones", async () => {
     const { s, cookie } = await world(NO_FLAGS);
     await addToGroup(s.group.id, s.member.id, s.org.id, DELETE_OWN);
     const own = await seed(s.org.id, s.member.id, s.group.id);
@@ -236,7 +243,7 @@ describe("RP0-12 DELETE authorization by author and flag (AC-09)", () => {
     expect((await remove(cookie, s, foreign.id)).status).toBe(403);
     expect((await remove(cookie, s, own.id)).status).toBe(204);
 
-    // Granting deleteOthers at organization level now covers the group too.
+    // Granting deleteOthers at organization level does not reach the group.
     await prisma.organizationMembership.update({
       where: {
         userId_organizationId: {
@@ -246,7 +253,29 @@ describe("RP0-12 DELETE authorization by author and flag (AC-09)", () => {
       },
       data: DELETE_OTHERS,
     });
+    expect((await remove(cookie, s, foreign.id)).status).toBe(403);
+    expect((await stored(foreign.id)).deletedAt).toBeNull();
+
+    // The group flag itself is what unlocks it.
+    await prisma.groupMembership.update({
+      where: {
+        groupId_userId: { groupId: s.group.id, userId: s.member.id },
+      },
+      data: DELETE_BOTH,
+    });
     expect((await remove(cookie, s, foreign.id)).status).toBe(204);
+  });
+
+  it("answers 403 to a session ADMIN who is not a member of the group and deletes nothing", async () => {
+    const { s } = await world(DELETE_BOTH, true);
+    const invoice = await seed(s.org.id, s.member.id, s.group.id);
+    const adminCookie = await cookieFor(s.admin);
+
+    const response = await remove(adminCookie, s, invoice.id);
+
+    expect(response.status).toBe(403);
+    expect((await stored(invoice.id)).deletedAt).toBeNull();
+    expect(await eventsOf(invoice.id)).toHaveLength(0);
   });
 
   it("does not use organization-scope group flags for an organization invoice", async () => {
@@ -274,7 +303,7 @@ describe("RP0-12 DELETE authorization by author and flag (AC-09)", () => {
   });
 
   it("accepts a matching groupId context", async () => {
-    const { s, cookie } = await world();
+    const { s, cookie } = await world(DELETE_BOTH, true);
     const invoice = await seed(s.org.id, s.member.id, s.group.id);
 
     expect((await remove(cookie, s, invoice.id, s.group.id)).status).toBe(204);
@@ -336,18 +365,25 @@ describe("RP0-12 visibility: 404 versus 403 (AC-09)", () => {
     expect((await stored(own.id)).deletedAt).toBeNull();
   });
 
-  it("answers 403 for a non-member with organization read but no applicable flag", async () => {
+  // Old contract (a non-member with organization read got 403) changed:
+  // organization flags never reach a group, so the group stays invisible.
+  it("answers 404 for a non-member with organization read, who cannot see the group invoice", async () => {
     const { s, cookie } = await world({ ...NO_FLAGS, readInvoices: true });
     const invoice = await seed(s.org.id, s.admin.id, s.group.id);
 
-    expect((await remove(cookie, s, invoice.id)).status).toBe(403);
+    expect((await remove(cookie, s, invoice.id)).status).toBe(404);
+    expect((await stored(invoice.id)).deletedAt).toBeNull();
   });
 
-  it("deletes a group invoice for a non-member holding the applicable organization flag without read", async () => {
+  // Old contract (a non-member deleted a group invoice with the organization
+  // flag) changed: organization flags never reach a group.
+  it("does not delete a group invoice for a non-member holding the organization flag", async () => {
     const { s, cookie } = await world(DELETE_OTHERS);
     const invoice = await seed(s.org.id, s.admin.id, s.group.id);
 
-    expect((await remove(cookie, s, invoice.id)).status).toBe(204);
+    expect((await remove(cookie, s, invoice.id)).status).toBe(404);
+    expect((await stored(invoice.id)).deletedAt).toBeNull();
+    expect(await eventsOf(invoice.id)).toHaveLength(0);
   });
 
   it.each([
@@ -386,7 +422,7 @@ describe("RP0-12 visibility: 404 versus 403 (AC-09)", () => {
 
 describe("RP0-12 logical deletion keeps history and is idempotent (AC-10, AC-11)", () => {
   it("marks the invoice, keeps its data and creator, and records exactly one event", async () => {
-    const { s, cookie } = await world();
+    const { s, cookie } = await world(DELETE_BOTH, true);
     const invoice = await seed(s.org.id, s.member.id, s.group.id);
 
     const response = await remove(cookie, s, invoice.id);
@@ -418,7 +454,7 @@ describe("RP0-12 logical deletion keeps history and is idempotent (AC-10, AC-11)
   });
 
   it("stamps the tombstone and the event with the same instant (CR-331)", async () => {
-    const { s, cookie } = await world();
+    const { s, cookie } = await world(DELETE_BOTH, true);
     const invoice = await seed(s.org.id, s.member.id, s.group.id);
 
     expect((await remove(cookie, s, invoice.id)).status).toBe(204);
@@ -482,12 +518,13 @@ describe("RP0-12 logical deletion keeps history and is idempotent (AC-10, AC-11)
   });
 
   it("keeps authorization on a repeat: 403 without the flag and 404 when invisible", async () => {
-    const { s, cookie } = await world();
+    const { s, cookie } = await world(DELETE_BOTH, true);
     const invoice = await seed(s.org.id, s.member.id, s.group.id);
     expect((await remove(cookie, s, invoice.id)).status).toBe(204);
 
     const noFlag = await makeUser("In scope no flag");
-    await join(noFlag.id, s.org.id, "USER", {
+    await join(noFlag.id, s.org.id, "USER", NO_FLAGS);
+    await addToGroup(s.group.id, noFlag.id, s.org.id, {
       ...NO_FLAGS,
       readInvoices: true,
     });
@@ -997,7 +1034,7 @@ describe("RP0-12 concurrent DELETEs and rollback (AC-11, AC-13)", () => {
     "leaves one event and one tombstone for %i concurrent DELETEs of the same invoice",
     async (parallel) => {
       for (let round = 0; round < 3; round += 1) {
-        const { s, cookie } = await world();
+        const { s, cookie } = await world(DELETE_BOTH, true);
         const invoice = await seed(s.org.id, s.member.id, s.group.id);
 
         const responses = await Promise.all(

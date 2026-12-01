@@ -110,9 +110,13 @@ describe("RP0-06/RP0-08 organization OpenAPI contract", () => {
       "groupCount",
       "memberCount",
     ]);
-    // CR-366: the description states the same visibility rule as the group list.
+    // CR-366: the description states the same visibility rule as the group
+    // list, now without the organization-level widening.
     expect(String(schemas.OrganizationCounts?.description)).toContain(
-      "organization-level readInvoices",
+      "only the groups the actor is a member of (organization-level permissions never widen it)",
+    );
+    expect(String(schemas.OrganizationCounts?.description)).not.toContain(
+      "readInvoices",
     );
     expect(properties("BulkPermissionsUpdateRequest").userIds).toMatchObject({
       type: "array",

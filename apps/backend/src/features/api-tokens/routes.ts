@@ -55,10 +55,10 @@ export function createApiTokenOperations(
         ),
         401: unauthenticatedResponse,
         403: forbiddenResponse(
-          "a requested scope exceeds the caller's current rights in the token's scope: invoices:* scopes need the matching invoice permission (organization flags for an organization token; organization OR group flags for a group token); mlflow:read needs the effective read of models in the scope (readModels or deployModels; organization flags for an organization token, organization OR group flags for a group token) and mlflow:write needs the effective deployModels, whatever the invoice flags. An API token (Bearer) cannot call this operation",
+          "a requested scope exceeds the caller's current rights in the token's scope: invoices:* scopes need the matching invoice permission (organization flags for an organization token; the group membership flags for a group token); mlflow:read needs the effective read of models in the scope (readModels or deployModels; organization flags for an organization token, the group membership flags for a group token) and mlflow:write needs the effective deployModels, whatever the invoice flags. An organization ADMIN that is not a member of the group gets 403 for a group token (its read-only access never reaches a token). An API token (Bearer) cannot call this operation",
         ),
         404: notFoundResponse(
-          "the organization does not exist or the caller is not a member (the platform administrator has no implicit membership), or the group does not belong to the organization; all answer the same body",
+          "the organization does not exist or the caller is not a member (the platform administrator has no implicit membership), the group does not belong to the organization, or the caller is not a member of the group (organization flags never reach a group); all answer the same body",
         ),
         409: errorResponse(
           `TOKEN_LIMIT: the caller already holds ${MAX_ACTIVE_TOKENS_PER_ORGANIZATION} active (not revoked, not expired) tokens in this organization; revoke one first`,
@@ -74,7 +74,7 @@ export function createApiTokenOperations(
       method: "get",
       path: "/api-tokens",
       summary:
-        "List the caller's own API tokens of an organization or group, revoked ones included (session only)",
+        "List the caller's own API tokens of an organization or group, revoked ones included unless includeRevoked=false (session only)",
       tag: TAG,
       secured: true,
       query: ApiTokenListQuerySchema,
