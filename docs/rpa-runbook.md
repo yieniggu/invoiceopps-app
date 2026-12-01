@@ -187,6 +187,11 @@ El bot TypeScript acepta un `group` en blanco (creación a nivel de organizació
 solo si la cuenta puede crear en la organización); el robot UiPath de la clase
 exige `in_GroupName` y se detiene al comenzar si viene vacío.
 
+La cuenta del robot debe ser **miembro del grupo** con «Crear facturas» en esa
+membresía. Los permisos de organización valen solo para facturas sin grupo y
+nunca llegan a un grupo: una cuenta que solo tiene «Crear facturas» en la
+organización no ve el grupo y la fila termina en `ERROR` `GROUP_NOT_FOUND`.
+
 1. Leer las opciones de `#invoice-create-organization` (`name="organization"`;
    `value` = id de la organización). Contar las que tienen exactamente el texto
    `organization`:
@@ -195,8 +200,10 @@ exige `in_GroupName` y se detiene al comenzar si viene vacío.
    - 1 → seleccionarla. `organization` vacía solo vale si la cuenta ve **una**
      organización; si ve varias es ambigua.
 2. Leer las opciones de `#invoice-create-group` (`name="group"`), que cambian
-   con la organización. Los grupos llegan cuando la API los lista: esperar unos
-   segundos antes de dar un grupo por inexistente.
+   con la organización. Solo aparecen los grupos de los que la cuenta es
+   miembro con «Crear facturas»; se leen de su perfil, así que están al abrir el
+   formulario. El bot igual espera unos segundos antes de dar un grupo por
+   inexistente (por si el perfil aún se está cargando).
    - `group` vacío → la opción `value` `organization:<orgId>` («Sin grupo
      asignado»).
    - `group` con texto → las opciones `group:<orgId>:<groupId>` con ese texto

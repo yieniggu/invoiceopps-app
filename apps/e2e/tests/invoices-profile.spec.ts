@@ -143,6 +143,8 @@ test.describe("invoices", () => {
       members: 1,
       groups: 1,
       memberFlags: ALL_FLAGS,
+      // Organization flags never reach a group: the member joins it.
+      groupFlags: ALL_FLAGS,
     });
     try {
       const [member] = s.members;
@@ -211,6 +213,8 @@ test.describe("invoices", () => {
       members: 1,
       groups: 1,
       memberFlags: ALL_FLAGS,
+      // Organization flags never reach a group: the member joins it.
+      groupFlags: ALL_FLAGS,
     });
     try {
       const [member] = s.members;

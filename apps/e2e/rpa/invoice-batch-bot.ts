@@ -490,9 +490,10 @@ export class InvoiceBatchBot {
 
   /**
    * The organization, then the group of that organization, the row asks for
-   * (see `pickOrganization`, `pickGroup`). The form adds an organization's
-   * groups once their list loads, so a missing group is only final after that
-   * list had time to arrive.
+   * (see `pickOrganization`, `pickGroup`). The form offers only the groups the
+   * account belongs to with its own create flag (organization flags never
+   * reach a group); they come from the profile, which may still be loading,
+   * so a missing group is only final after a short wait.
    */
   private async resolveScope(
     row: BotRow,

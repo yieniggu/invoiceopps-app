@@ -30,14 +30,20 @@ su propia base e2e):
 set -a; . ./.env; set +a; pnpm --filter @invoiceops/e2e exec playwright test tests/rpa-invoice-batch.spec.ts --project=desktop
 ```
 
-El spec crea una organización y un usuario con permisos, copia la plantilla
+El spec crea una organización y un usuario con permisos de organización y,
+además, lo hace miembro del grupo con sus propios permisos (los de
+organización nunca llegan a un grupo), copia la plantilla
 reemplazando los marcadores, inyecta los fallos de la columna `fault` y comprueba
 que cada fila termine en su `expected`. La plantilla versionada nunca se modifica.
 
 ## Correr el bot contra la app local
 
 1. Levanta la app (`pnpm dev`, ver `LOCAL_RUN.md`; frontend en
-   `http://127.0.0.1:5380`) y ten un usuario que pueda crear facturas.
+   `http://127.0.0.1:5380`) y ten un usuario que pueda crear facturas: con
+   «Crear facturas» en la organización para filas sin grupo y, para cada grupo
+   del Excel, miembro de ese grupo con «Crear facturas» en la membresía (los
+   permisos de organización no llegan a los grupos; sin la membresía la fila
+   termina en `GROUP_NOT_FOUND`).
 2. Los marcadores `{{ORG}}`, `{{GROUP}}`, `{{UNKNOWN_GROUP}}` y `{{RUN}}` de la
    plantilla se reemplazan con `--set` (se escribe una copia temporal):
 

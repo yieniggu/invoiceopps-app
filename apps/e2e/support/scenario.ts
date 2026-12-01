@@ -88,10 +88,17 @@ export async function createScenario({
   members = 3,
   groups = 0,
   memberFlags = NO_FLAGS,
+  groupFlags,
 }: {
   members?: number;
   groups?: number;
   memberFlags?: Flags;
+  /**
+   * When set, every member also joins every group with these group flags.
+   * Organization flags never reach a group: acting inside a group (creating,
+   * reading or deleting its invoices) needs the group membership's own flags.
+   */
+  groupFlags?: Flags;
 } = {}): Promise<Scenario> {
   const token = unique();
   const api = await asPlatform();
@@ -153,6 +160,18 @@ export async function createScenario({
       },
     );
     createdGroups.push(group);
+    if (groupFlags && created.length > 0) {
+      await api.call(
+        "post",
+        `/organizations/${organization.id}/groups/${group.id}/memberships/bulk`,
+        {
+          members: created.map((person) => ({
+            userId: person.id,
+            permissions: groupFlags,
+          })),
+        },
+      );
+    }
   }
 
   return {

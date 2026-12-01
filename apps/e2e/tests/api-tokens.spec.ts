@@ -99,6 +99,9 @@ test("emits an API token in the UI, uses it as a bearer and loses access once re
     const confirm = page.getByRole("dialog", { name: "Revocar token" });
     await confirm.getByRole("button", { name: "Revocar token" }).click();
     await expect(confirm).toBeHidden();
+    // Revoked tokens are hidden by default (AC-20); the eye button shows them.
+    await expect(row).toHaveCount(0);
+    await page.getByRole("button", { name: "Ver tokens revocados" }).click();
     await expect(row.getByText("Revocado")).toBeVisible();
     await app.shot("api-token-revoked");
 

@@ -543,8 +543,9 @@ test("RP0-20: the same rows cross the Admin panel, React, Swagger, curl and Pyth
       (
         await anaSession.delete(`/api/v1/invoices/${swaggerId}?${scope}`)
       ).status(),
+      // She sees the group invoice read-only, so the answer is 403, not 404.
       "the ADMIN role grants no delete",
-    ).toBe(404);
+    ).toBe(403);
 
     // ── G14: revoking in React stops Swagger and both clients at once ──
     await member.goto("/api-tokens");
@@ -554,6 +555,10 @@ test("RP0-20: the same rows cross the Admin panel, React, Swagger, curl and Pyth
       .click();
     const confirm = member.getByRole("dialog", { name: "Revocar token" });
     await confirm.getByRole("button", { name: "Revocar token" }).click();
+    await expect(confirm).toBeHidden();
+    // Revoked tokens are hidden by default; the eye button shows them.
+    await expect(row).toHaveCount(0);
+    await member.getByRole("button", { name: "Ver tokens revocados" }).click();
     await expect(row.getByText("Revocado")).toBeVisible();
 
     await execute(detail);

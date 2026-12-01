@@ -59,6 +59,9 @@ test.describe("RPA demo", () => {
       members: 1,
       groups: 1,
       memberFlags: ALL_FLAGS,
+      // The bot creates invoices in the group too: organization flags never
+      // reach a group, so the bot user is a member with its own flags.
+      groupFlags: ALL_FLAGS,
     });
     try {
       const [creator] = scenario.members;

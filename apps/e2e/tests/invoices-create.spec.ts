@@ -19,6 +19,8 @@ test.describe("create an invoice", () => {
       members: 1,
       groups: 1,
       memberFlags: ALL_FLAGS,
+      // Organization flags never reach a group: the member joins it.
+      groupFlags: ALL_FLAGS,
     });
     try {
       const [member] = s.members;
@@ -50,7 +52,7 @@ test.describe("create an invoice", () => {
       ).toBeVisible();
       await app.shot("invoice-created");
 
-      // A group scope: the group joins the group selector once the API lists it.
+      // A group scope: its own group, from the profile.
       await page.getByRole("button", { name: "Crear otra" }).click();
       await fill(groupInvoice);
       await page
