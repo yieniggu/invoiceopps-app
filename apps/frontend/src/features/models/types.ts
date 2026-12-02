@@ -48,6 +48,8 @@ export interface DeploymentList {
   items: Deployment[];
   limits: { activeCount: number; maxActive: number; maxChecksPerHour: number };
   modelApiAvailable: boolean;
+  /** MLflow UI on this context; independent of the registry. */
+  mlflowUrl: string | null;
 }
 
 export interface RegisteredModelVersion {

@@ -259,6 +259,7 @@ const deploymentList = (status: "CHECKING" | "ACTIVE") => ({
   items: [checking(status)],
   limits: { activeCount: 1, maxActive: 3, maxChecksPerHour: 10 },
   modelApiAvailable: true,
+  mlflowUrl: null,
 });
 
 function DeploymentsProbe() {

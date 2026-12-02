@@ -59,6 +59,7 @@ describe("Models route chunk (CR-596)", () => {
           items: [],
           limits: { activeCount: 0, maxActive: 3, maxChecksPerHour: 10 },
           modelApiAvailable: true,
+          mlflowUrl: null,
         }),
     });
     renderApp({ route: "/models" });

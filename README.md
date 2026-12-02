@@ -580,11 +580,13 @@ Endpoints (solo sesión; un `Authorization: Bearer` responde `401`). El contexto
 deriva el servidor, nunca el cliente:
 
 - `GET /api/v1/models` modelos y versiones del contexto (lectura con el servicio de solo lectura del
-  gateway) y enlace a la UI de MLflow (`MLFLOW_PUBLIC_URL/?context=<workspace>`). Cualquier miembro activo.
+  gateway; un contexto cuyo workspace aún no existe en MLflow devuelve la lista vacía) y enlace a la UI de MLflow
+  (`MLFLOW_PUBLIC_URL/?context=<workspace>`). Cualquier miembro activo.
 - `GET /api/v1/deployments` últimos 100 deployments del contexto con su reporte del gate. **Solo lee**: indica
   `loaded` (si la Model API lo sirve) pero no escribe nada ni descarga modelos; eso lo hace el mantenimiento
   periódico. `limits.activeCount` se cuenta en base de datos (todos los `ACTIVE` y `CHECKING` del ámbito), no
-  sobre las 100 filas listadas.
+  sobre las 100 filas listadas. Incluye también `mlflowUrl` (el mismo enlace a la UI de MLflow del contexto, o `null`
+  sin `MLFLOW_PUBLIC_URL`), que no depende del registro y por eso sigue disponible si MLflow está caído.
 - `POST /api/v1/deployments` `{organizationId, groupId?, registeredModel, version}` (requiere `deployModels`):
   registra una fila `CHECKING` (tope y límite de tasa dentro de la misma transacción serializable) y llama
   `PUT /deployments/{id}` de la Model API, que repite el gate oficial y carga solo si pasa (una sola

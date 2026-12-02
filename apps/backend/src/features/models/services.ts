@@ -562,6 +562,12 @@ export function createModelsService(
     return reloaded;
   }
 
+  /** MLflow UI on one context; built from the trusted workspace only. */
+  const mlflowUrlOf = (workspace: string) =>
+    config.mlflowPublicUrl
+      ? `${config.mlflowPublicUrl}/?context=${encodeURIComponent(workspace)}`
+      : null;
+
   const service: ModelsService = {
     async listModels(userId, context) {
       await runSerializable(
@@ -597,9 +603,7 @@ export function createModelsService(
       }
       return {
         workspace,
-        mlflowUrl: config.mlflowPublicUrl
-          ? `${config.mlflowPublicUrl}/?context=${encodeURIComponent(workspace)}`
-          : null,
+        mlflowUrl: mlflowUrlOf(workspace),
         models: registered.models,
         truncated: registered.truncated,
       };
@@ -649,6 +653,7 @@ export function createModelsService(
           maxChecksPerHour: config.maxDeployChecksPerHour,
         },
         modelApiAvailable: state !== null || rows.length === 0,
+        mlflowUrl: mlflowUrlOf(workspaceOf(context)),
       };
     },
 

@@ -192,8 +192,8 @@ function ModelsContextView({ option }: { option: ModelsContextOption }) {
         ? { error: remove.error, fallback: "No se pudo quitar el despliegue." }
         : undefined;
   const mlflowUrl =
-    catalog.data?.mlflowUrl && /^https?:\/\//.test(catalog.data.mlflowUrl)
-      ? catalog.data.mlflowUrl
+    list?.mlflowUrl && /^https?:\/\//.test(list.mlflowUrl)
+      ? list.mlflowUrl
       : undefined;
 
   return (

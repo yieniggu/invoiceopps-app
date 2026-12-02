@@ -83,6 +83,7 @@ function fakeService(): ModelsService {
       items: [deployment],
       limits: { activeCount: 1, maxActive: 3, maxChecksPerHour: 10 },
       modelApiAvailable: true,
+      mlflowUrl: null,
     })),
     deploy: vi.fn(async () => deployment),
     setInference: vi.fn(async () => ({ deployment, changed: true })),
@@ -158,6 +159,25 @@ describe("MLOPS-05 models routes (session only, validated)", () => {
       .set(SAME_ORIGIN)
       .set("Cookie", COOKIE);
     expect(missing.status).toBe(400);
+  });
+
+  it("serves the MLflow link of the context with the deployments, not with the registry", async () => {
+    const service = fakeService();
+    vi.mocked(service.listDeployments).mockResolvedValueOnce({
+      items: [],
+      limits: { activeCount: 0, maxActive: 3, maxChecksPerHour: 10 },
+      modelApiAvailable: true,
+      mlflowUrl: `https://mlflow.example.test/?context=org-${ORG}`,
+    });
+    const response = await request(appWith(service))
+      .get(`/api/v1/deployments?organizationId=${ORG}`)
+      .set(SAME_ORIGIN)
+      .set("Cookie", COOKIE);
+    expect(response.status).toBe(200);
+    expect(response.body.mlflowUrl).toBe(
+      `https://mlflow.example.test/?context=org-${ORG}`,
+    );
+    expect(service.listModels).not.toHaveBeenCalled();
   });
 
   it("validates the deploy body and answers 201 with the deployment", async () => {

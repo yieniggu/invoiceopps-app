@@ -133,6 +133,7 @@ const list = (
     maxChecksPerHour: 10,
   },
   modelApiAvailable: true,
+  mlflowUrl: `https://mlflow.example.test/?context=org-${norte.id}`,
   ...extra,
 });
 
@@ -1409,7 +1410,9 @@ describe("MLOPS-05 MLflow link (CR-570)", () => {
     ["relative", "/mlflow"],
     ["data:", "data:text/html,x"],
   ])("offers no link when the url is %s", async (_name, mlflowUrl) => {
-    setup({ models: () => jsonResponse({ ...catalog(), mlflowUrl }) });
+    setup({
+      deployments: () => jsonResponse(list([deployment(2)], { mlflowUrl })),
+    });
     await open();
     await deployButton("3");
     expect(screen.queryByRole("link", { name: /Abrir MLflow/ })).toBeNull();
@@ -1417,11 +1420,10 @@ describe("MLOPS-05 MLflow link (CR-570)", () => {
 
   it("offers the link for plain http as well as https", async () => {
     setup({
-      models: () =>
-        jsonResponse({
-          ...catalog(),
-          mlflowUrl: "http://mlflow.internal:5000/",
-        }),
+      deployments: () =>
+        jsonResponse(
+          list([deployment(2)], { mlflowUrl: "http://mlflow.internal:5000/" }),
+        ),
     });
     await open();
     expect(
@@ -1429,6 +1431,31 @@ describe("MLOPS-05 MLflow link (CR-570)", () => {
         "href",
       ),
     ).toBe("http://mlflow.internal:5000/");
+  });
+
+  it("keeps the link when the registry request fails", async () => {
+    setup({ models: () => errorResponse(503, "SERVICE_UNAVAILABLE") });
+    await open();
+    expect(
+      await screen.findByRole("button", { name: "Reintentar modelos" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Abrir MLflow/ }).getAttribute("href"),
+    ).toBe(`https://mlflow.example.test/?context=org-${norte.id}`);
+  });
+
+  it("points to the selected context", async () => {
+    const groupUrl = `https://mlflow.example.test/?context=grp-${contabilidad.id}`;
+    setup({
+      profile: () => profile({ groups: true, groupDeploy: true }),
+      deployments: () => jsonResponse(list([], { mlflowUrl: groupUrl })),
+    });
+    await open(`/models?organizationId=${norte.id}&groupId=${contabilidad.id}`);
+    expect(
+      (await screen.findByRole("link", { name: /Abrir MLflow/ })).getAttribute(
+        "href",
+      ),
+    ).toBe(groupUrl);
   });
 });
 

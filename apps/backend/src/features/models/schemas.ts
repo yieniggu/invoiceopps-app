@@ -162,6 +162,10 @@ export const DeploymentListResponseSchema = z
       description:
         "False when the Model API could not be reached to reconcile the list; statuses are then the last known ones",
     }),
+    mlflowUrl: z.string().nullable().meta({
+      description:
+        "Link to the MLflow UI already positioned on this context (?context=<workspace>); independent of the registry, so it is available even when MLflow is down or the context has no models; null while MLFLOW_PUBLIC_URL is not configured",
+    }),
   })
   .meta({
     id: "DeploymentListResponse",

@@ -745,6 +745,9 @@ describe("MLOPS-05 deploy", () => {
       maxChecksPerHour: 10,
     });
     expect(list.body.modelApiAvailable).toBe(true);
+    expect(list.body.mlflowUrl).toBe(
+      `https://mlflow.example.test/?context=org-${s.org.id}`,
+    );
   });
 
   it("deploys into a group scope with the group workspace", async () => {
