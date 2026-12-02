@@ -95,6 +95,19 @@ export function createModelRegistryClient(
           }
           throw error;
         }
+        // A context's MLflow workspace exists only after its first write
+        // (notebook or MLflow UI). Until then MLflow answers 404: the context
+        // simply has no models yet.
+        if (
+          page === 0 &&
+          result.status === 404 &&
+          isRecord(result.body) &&
+          result.body.error_code === "RESOURCE_DOES_NOT_EXIST" &&
+          typeof result.body.message === "string" &&
+          result.body.message.startsWith("Workspace ")
+        ) {
+          return { models: [], truncated: false };
+        }
         if (result.status !== 200 || !isRecord(result.body)) {
           throw new RegistryUnavailableError();
         }
