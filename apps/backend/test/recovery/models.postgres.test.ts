@@ -594,7 +594,11 @@ describe("MLOPS-05 registered models", () => {
         version: "2",
         run_id: "run-a",
         creation_timestamp: "1761350400000",
-        tags: [{ key: "gate_status", value: "passed" }],
+        tags: [
+          { key: "gate_status", value: "passed" },
+          { key: "source_model", value: "logistic_regression" },
+          { key: "val_auc", value: "0.8370" },
+        ],
       },
       { name: "invoice-risk", version: "10", run_id: "run-b" },
       { name: "other", version: "1" },
@@ -614,12 +618,21 @@ describe("MLOPS-05 registered models", () => {
       "other",
     ]);
     expect(org.body.models[0].versions).toEqual([
-      { version: "10", runId: "run-b", createdAt: null, gateStatus: null },
+      {
+        version: "10",
+        runId: "run-b",
+        createdAt: null,
+        gateStatus: null,
+        sourceModel: null,
+        valAuc: null,
+      },
       {
         version: "2",
         runId: "run-a",
         createdAt: "2025-10-25T00:00:00.000Z",
         gateStatus: "passed",
+        sourceModel: "logistic_regression",
+        valAuc: 0.837,
       },
     ]);
     expect(gateway.calls.at(-1)).toMatchObject({

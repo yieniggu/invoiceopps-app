@@ -8,6 +8,10 @@ export interface RegisteredModelVersion {
   createdAt: string | null;
   /** Value of the `gate_status` tag, when the notebook set one. */
   gateStatus: string | null;
+  /** Value of the `source_model` tag (training algorithm), when set. */
+  sourceModel: string | null;
+  /** Validation AUC from the `val_auc` tag, when it is a number in [0, 1]. */
+  valAuc: number | null;
 }
 
 export interface RegisteredModelSummary {
@@ -59,6 +63,40 @@ function gateStatusOf(tags: unknown) {
       typeof tag.value === "string"
     ) {
       return tag.value.slice(0, 32);
+    }
+  }
+  return null;
+}
+
+function sourceModelOf(tags: unknown) {
+  if (!Array.isArray(tags)) return null;
+  for (const tag of tags) {
+    if (
+      isRecord(tag) &&
+      tag.key === "source_model" &&
+      typeof tag.value === "string"
+    ) {
+      const value = tag.value.trim().slice(0, 64);
+      return value === "" ? null : value;
+    }
+  }
+  return null;
+}
+
+const AUC_TEXT = /^(0(\.\d{1,12})?|1(\.0{1,12})?)$/;
+
+function valAucOf(tags: unknown) {
+  if (!Array.isArray(tags)) return null;
+  for (const tag of tags) {
+    if (
+      isRecord(tag) &&
+      tag.key === "val_auc" &&
+      typeof tag.value === "string"
+    ) {
+      // Plain decimals only ("0.8370", "1"): Number() alone would also accept
+      // "1e-1" or "0x1", which no notebook writes.
+      const text = tag.value.trim();
+      return AUC_TEXT.test(text) ? Number(text) : null;
     }
   }
   return null;
@@ -129,6 +167,8 @@ export function createModelRegistryClient(
                 : null,
             createdAt: timestampOf(item.creation_timestamp),
             gateStatus: gateStatusOf(item.tags),
+            sourceModel: sourceModelOf(item.tags),
+            valAuc: valAucOf(item.tags),
           });
           byName.set(item.name, list);
         }

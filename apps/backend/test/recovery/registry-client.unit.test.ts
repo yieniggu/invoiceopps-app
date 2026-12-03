@@ -115,7 +115,14 @@ describe("model registry client", () => {
         {
           name: "alpha",
           versions: [
-            { version: "1", runId: null, createdAt: null, gateStatus: null },
+            {
+              version: "1",
+              runId: null,
+              createdAt: null,
+              gateStatus: null,
+              sourceModel: null,
+              valAuc: null,
+            },
           ],
         },
         {
@@ -126,16 +133,61 @@ describe("model registry client", () => {
               runId: "run-b",
               createdAt: null,
               gateStatus: null,
+              sourceModel: null,
+              valAuc: null,
             },
             {
               version: "2",
               runId: "run-a",
               createdAt: "2025-10-25T00:00:00.000Z",
               gateStatus: "passed",
+              sourceModel: null,
+              valAuc: null,
             },
           ],
         },
       ],
     });
+  });
+
+  it("reads the algorithm and validation AUC tags, ignoring invalid values", async () => {
+    const tags = (sourceModel: string, valAuc: string) => [
+      { key: "source_model", value: sourceModel },
+      { key: "val_auc", value: valAuc },
+    ];
+    answer(200, {
+      model_versions: [
+        {
+          name: "m",
+          version: "1",
+          tags: tags(" logistic_regression ", "0.8370"),
+        },
+        { name: "m", version: "2", tags: tags("   ", "1.5") },
+        { name: "m", version: "3", tags: tags("x".repeat(100), "abc") },
+        { name: "m", version: "4", tags: tags("gbm", "-0.1") },
+        { name: "m", version: "5", tags: tags("gbm", "") },
+        { name: "m", version: "6", tags: tags("gbm", "1e-1") },
+        { name: "m", version: "7", tags: tags("gbm", "0x1") },
+        { name: "m", version: "8", tags: tags("gbm", "1") },
+      ],
+    });
+
+    const result =
+      await createModelRegistryClient(endpoint).listModels(workspace);
+    const pick = result.models[0]!.versions.map((v) => [
+      v.version,
+      v.sourceModel,
+      v.valAuc,
+    ]);
+    expect(pick).toEqual([
+      ["8", "gbm", 1],
+      ["7", "gbm", null],
+      ["6", "gbm", null],
+      ["5", "gbm", null],
+      ["4", "gbm", null],
+      ["3", "x".repeat(64), null],
+      ["2", null, null],
+      ["1", "logistic_regression", 0.837],
+    ]);
   });
 });

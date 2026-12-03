@@ -64,6 +64,12 @@ export const RegisteredModelVersionSchema = z
       .string()
       .nullable()
       .meta({ description: "Value of the version's gate_status tag, if any" }),
+    sourceModel: z.string().nullable().meta({
+      description: "Training algorithm, from the version's source_model tag",
+    }),
+    valAuc: z.number().min(0).max(1).nullable().meta({
+      description: "Validation AUC, from the version's val_auc tag",
+    }),
   })
   .meta({ id: "RegisteredModelVersion" });
 

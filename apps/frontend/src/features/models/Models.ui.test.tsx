@@ -81,8 +81,17 @@ const catalog = (): ModelCatalog => ({
           runId: "run-3",
           createdAt: "2026-11-02T12:00:00.000Z",
           gateStatus: "passed",
+          sourceModel: "logistic_regression",
+          valAuc: 0.837,
         },
-        { version: "2", runId: "run-2", createdAt: null, gateStatus: null },
+        {
+          version: "2",
+          runId: "run-2",
+          createdAt: null,
+          gateStatus: null,
+          sourceModel: null,
+          valAuc: null,
+        },
       ],
     },
   ],
@@ -268,6 +277,26 @@ describe("MLOPS-05 models and deployments", () => {
       norte.id,
     );
     expect(new URLSearchParams(sent.search).has("workspace")).toBe(false);
+  });
+
+  it("shows the algorithm and validation AUC of each version, or a dash", async () => {
+    setup();
+    await open();
+    const table = await screen.findByRole("table", {
+      name: "Modelos registrados",
+    });
+    expect(within(table).getByText("Algoritmo")).toBeTruthy();
+    expect(within(table).getByText("AUC del notebook")).toBeTruthy();
+    expect(within(table).getByText("logistic_regression")).toBeTruthy();
+    expect(within(table).getByText("0,837")).toBeTruthy();
+    const rows = within(table).getAllByRole("row");
+    const missing = rows.find((row) => within(row).queryByText("2"));
+    expect(within(missing!).getAllByText("—").length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByText(
+        /el servidor lo vuelve a medir con su propia validación/,
+      ),
+    ).toBeTruthy();
   });
 
   it("shows no «Desplegar» button and a locked switch without the permission", async () => {
@@ -586,6 +615,8 @@ describe("MLOPS-05 states and failures", () => {
                     runId: null,
                     createdAt: null,
                     gateStatus: null,
+                    sourceModel: null,
+                    valAuc: null,
                   },
                 ],
               },

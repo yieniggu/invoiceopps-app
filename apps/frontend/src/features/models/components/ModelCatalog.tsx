@@ -7,6 +7,11 @@ import { describeDeployBlock, type DeployBlock } from "../gateReasons";
 import type { RegisteredModelVersion } from "../types";
 import type { ModelCatalog as Catalog } from "../types";
 
+const auc = new Intl.NumberFormat("es-CL", {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+});
+
 interface Row extends RegisteredModelVersion {
   id: string;
   model: string;
@@ -89,6 +94,11 @@ export function ModelCatalog({
   const columns: DataColumn<Row>[] = [
     { header: "Modelo", cell: ({ model }) => model },
     { header: "Versión", cell: ({ version }) => version },
+    { header: "Algoritmo", cell: ({ sourceModel }) => sourceModel ?? "—" },
+    {
+      header: "AUC del notebook",
+      cell: ({ valAuc }) => (valAuc === null ? "—" : auc.format(valAuc)),
+    },
     {
       header: "Registrada",
       cell: ({ createdAt }) => (createdAt ? formatInstant(createdAt) : "—"),
@@ -109,6 +119,12 @@ export function ModelCatalog({
       ),
     });
   return (
-    <DataTable label="Modelos registrados" rows={rows} columns={columns} />
+    <>
+      <DataTable label="Modelos registrados" rows={rows} columns={columns} />
+      <p className="muted">
+        El AUC del notebook lo informa quien registra el modelo. Al desplegar,
+        el servidor lo vuelve a medir con su propia validación.
+      </p>
+    </>
   );
 }

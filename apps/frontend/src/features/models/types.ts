@@ -57,6 +57,8 @@ export interface RegisteredModelVersion {
   runId: string | null;
   createdAt: string | null;
   gateStatus: string | null;
+  sourceModel: string | null;
+  valAuc: number | null;
 }
 
 export interface RegisteredModel {
